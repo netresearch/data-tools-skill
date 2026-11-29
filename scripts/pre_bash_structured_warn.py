@@ -858,6 +858,23 @@ def _filter_of(tool: str, args: list[str]) -> str | None:
     return positional[0] if positional else None
 
 
+def _reads_raw_text(word: str) -> bool:
+    """`-R`/`--raw-input`, a short cluster holding R (`-Rr`), or `--rawfile`.
+
+    With them jq hands the file's lines to the filter as strings, so the
+    filter works like a line grep over the file's own text.
+    """
+    if word in ("--raw-input", "--rawfile"):
+        return True
+    return (
+        len(word) > 1
+        and word[0] == "-"
+        and word[1] != "-"
+        and word[1:].isalpha()
+        and "R" in word[1:]
+    )
+
+
 def _queried_by_parser(stage: str) -> bool:
     """True when the stage's command is a query tool with a single-quoted filter.
 
@@ -876,6 +893,8 @@ def _queried_by_parser(stage: str) -> bool:
             continue
         tool = word.rsplit("/", 1)[-1]
         if tool not in QUERY_TOOLS:
+            return False
+        if tool == "jq" and any(_reads_raw_text(w) for w in words[index + 1 :]):
             return False
         found = _filter_of(tool, words[index + 1 :])
         body = found.strip("'").strip() if found else ""

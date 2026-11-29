@@ -798,6 +798,33 @@ VERDICT_CASES = [
     ),
     ("yq e mit quotiertem Pfad", "DENY", """yq e 'ci.yaml' | grep -o 'image: .*'"""),
     ("leerer jq-Filter", "DENY", """jq -r '' a.json | grep -o x"""),
+    # jq -R and --rawfile read the file as text: the filter greps its lines
+    # (fifth review of #133).
+    (
+        "jq -R liest .toml als Text",
+        "DENY",
+        """jq -R -r 'select(test("version"))' Cargo.toml | grep -o '[0-9.]*'""",
+    ),
+    (
+        "jq -Rr liest .yml als Text",
+        "DENY",
+        """jq -Rr 'select(contains("image:"))' .gitlab-ci.yml | grep -o 'image: .*'""",
+    ),
+    (
+        "jq --raw-input",
+        "DENY",
+        """jq --raw-input -r 'select(test("v"))' Cargo.toml | grep -o '[0-9.]*'""",
+    ),
+    (
+        "jq --rawfile",
+        "DENY",
+        """jq -n -r --rawfile c ci.yml '$c' | grep -o 'image: .*'""",
+    ),
+    (
+        "jq -r ohne R bleibt Abfrage",
+        "durch",
+        """jq -rc '.items[]' a.json | grep -o x""",
+    ),
     (
         "yq ueber Glob",
         "DENY",
