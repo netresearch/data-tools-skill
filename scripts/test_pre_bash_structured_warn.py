@@ -862,11 +862,12 @@ VERDICT_CASES = [
         "DENY",
         """dasel select -f package.json | grep -o '"version": "[^"]*"'""",
     ),
-    # The quote-aware statement split keeps an awk program whole at its `;`.
+    # Apostrophes in two inline comments must not join the jq line and the
+    # grep line into one statement (seventh review of #133).
     (
-        "awk-Programm mit ; aus .json",
+        "Apostrophe in Kommentaren",
         "DENY",
-        """awk -F'"' '/"version"/{print $4; exit}' package.json""",
+        "jq -r '.version' package.json  # what's set\ngrep -oE 'version[^,]+' composer.json  # composer's version",
     ),
     # A redirection is not the filter; the file on stdin has none (second
     # review of #133). A filter may mention a structured name, and its `;`
@@ -889,9 +890,12 @@ VERDICT_CASES = [
         "DENY",
         """jq -r 'select(.name|endswith(".yaml"))|.path' idx.json | grep -o x""",
     ),
+    # A `;` inside the filter still splits the statement, as on main, so this
+    # stays denied (a quote-aware split let comments with apostrophes merge
+    # two lines; seventh review of #133).
     (
-        "Filter mit ;",
-        "durch",
+        "Filter mit ; bleibt gesperrt",
+        "DENY",
         """jq -r '.a | sub("x";"y")' a.json | grep -oE '^[a-z]+'""",
     ),
     (

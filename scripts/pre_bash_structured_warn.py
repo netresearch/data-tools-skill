@@ -948,7 +948,7 @@ def reads_structured(stmt: str) -> bool:
 def extracts_from_structured(cmd: str) -> bool:
     """True when one statement both reads structured data and extracts from it."""
     for stmt in (
-        s for unit in _executable_units(cmd) for s in _unquoted_statements(unit)
+        s for unit in _executable_units(cmd) for s in STATEMENT_SPLIT.split(unit)
     ):
         if ECHOES_TEXT.match(stmt):
             continue
