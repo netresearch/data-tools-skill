@@ -730,6 +730,190 @@ VERDICT_CASES = [
         "durch",
         """gh api repos/o/r/pulls | jq -r '.[].title'""",
     ),
+    # The same holds for a file that jq reads in its own stage: grep sees jq's
+    # output. Observed 2026-11-29 in a retro over a session transcript.
+    (
+        "jq liest .jsonl, grep -o liest jq",
+        "durch",
+        """jq -r '.message.content' s.jsonl | tr '\\n' ' ' | grep -o -E 'pr-merge[^;]{0,40}'""",
+    ),
+    (
+        "jq-Filter mit | liest .json, grep -o liest jq",
+        "durch",
+        """jq -r '.items[] | .name' a.json | grep -oE '^[a-z]+'""",
+    ),
+    (
+        "yq liest .yaml, awk liest yq",
+        "durch",
+        """yq '.jobs' ci.yaml | awk -F: '{print $1}'""",
+    ),
+    # …but only a query reads the structure. The identity filter reformats the
+    # file, a converter emits another structured format, and a file that any
+    # other stage reads is still grepped as structure.
+    ("jq . reformatiert nur", "DENY", """jq . a.json | grep -oE '"name": "[^"]+"'"""),
+    # yq and dasel without a filter print the whole document, also behind yq's
+    # eval subcommand or an output-format option (found in review of #133).
+    ("yq ohne Filter", "DENY", """yq ci.yaml | grep -oE 'image: [^ ]+'"""),
+    ("yq e . reformatiert nur", "DENY", """yq e . ci.yaml | grep -oE 'image: [^ ]+'"""),
+    ("yq -P ohne Filter", "DENY", """yq -P ci.yaml | grep -oE 'image: [^ ]+'"""),
+    (
+        "yq -o json ohne Filter",
+        "DENY",
+        """yq -o json ci.yaml | grep -oE '"image": "[^"]+"'""",
+    ),
+    ("dasel ohne Selektor", "DENY", """dasel -f a.json | grep -oE '"v": "[^"]+"'"""),
+    ("jq --arg vor ., identisch", "DENY", """jq --arg k v . a.json | grep -o x"""),
+    (
+        "yq eval mit Filter",
+        "durch",
+        """yq eval '.jobs' ci.yaml | awk -F: '{print $1}'""",
+    ),
+    ("yq -o json mit Filter", "durch", """yq -o json '.jobs' ci.yaml | grep -o x"""),
+    ("dasel mit Selektor", "durch", """dasel -f a.json '.name' | grep -o x"""),
+    ("jq --arg mit Filter", "durch", """jq --arg k v '.[$k]' a.json | grep -o x"""),
+    # An unquoted first word is not taken as a filter (third review of #133):
+    # it may be a file, a glob or an expansion. These stay denied, as on main.
+    ("jq -f Programmdatei", "DENY", """jq -f prog.jq a.json | grep -o x"""),
+    (
+        "jq-Filter ohne Anfuehrungszeichen",
+        "DENY",
+        """jq -r .name package.json | grep -o x""",
+    ),
+    (
+        "quotierter Identitaetsfilter",
+        "DENY",
+        """jq -c '.' a.json | grep -oE '"id":[0-9]+'""",
+    ),
+    # A single-quoted word can be the file itself; yq then prints it whole
+    # (fourth review of #133). A filter naming a structured file stays denied.
+    (
+        "yq mit quotiertem Pfad",
+        "DENY",
+        """yq '.github/workflows/ci.yml' | grep -o 'uses: [^ ]*'""",
+    ),
+    (
+        "yq -o json mit quotiertem Pfad",
+        "DENY",
+        """yq -o json '.github/workflows/ci.yml' | grep -o '"uses": "[^"]*"'""",
+    ),
+    ("yq e mit quotiertem Pfad", "DENY", """yq e 'ci.yaml' | grep -o 'image: .*'"""),
+    ("leerer jq-Filter", "DENY", """jq -r '' a.json | grep -o x"""),
+    # jq -R and --rawfile read the file as text: the filter greps its lines
+    # (fifth review of #133).
+    (
+        "jq -R liest .toml als Text",
+        "DENY",
+        """jq -R -r 'select(test("version"))' Cargo.toml | grep -o '[0-9.]*'""",
+    ),
+    (
+        "jq -Rr liest .yml als Text",
+        "DENY",
+        """jq -Rr 'select(contains("image:"))' .gitlab-ci.yml | grep -o 'image: .*'""",
+    ),
+    (
+        "jq --raw-input",
+        "DENY",
+        """jq --raw-input -r 'select(test("v"))' Cargo.toml | grep -o '[0-9.]*'""",
+    ),
+    (
+        "jq --rawfile",
+        "DENY",
+        """jq -n -r --rawfile c ci.yml '$c' | grep -o 'image: .*'""",
+    ),
+    (
+        "jq -r ohne R bleibt Abfrage",
+        "durch",
+        """jq -rc '.items[]' a.json | grep -o x""",
+    ),
+    # A command substitution in the jq stage can hand it the file's text
+    # (sixth review of #133); such a stage stays structured.
+    (
+        "jq --arg mit $(cat …)",
+        "DENY",
+        """jq -rn --arg c "$(cat package.json)" '$c' | grep -o '"version": "[^"]*"'""",
+    ),
+    (
+        "jq --arg mit Backticks",
+        "DENY",
+        """jq -rn --arg c "`cat package.json`" '$c' | grep -o '"version": "[^"]*"'""",
+    ),
+    (
+        "Umgebungsvariable aus $(cat …)",
+        "DENY",
+        """C="$(cat package.json)" jq -rn 'env.C' | grep -o '"version": "[^"]*"'""",
+    ),
+    (
+        "jq --args mit $(cat …)",
+        "DENY",
+        """jq -rn '$ARGS.positional[]' --args "$(cat a.json)" | grep -o x""",
+    ),
+    (
+        "yq ueber Glob",
+        "DENY",
+        """yq -o json .github/workflows/*.yml | grep -o '"uses": "[^"]*"'""",
+    ),
+    (
+        "yq ueber $HOME-Pfad",
+        "DENY",
+        """yq -o json "$HOME/.config/app.yaml" | grep -o '"token": "[^"]*"'""",
+    ),
+    (
+        "dasel select ohne Selektor",
+        "DENY",
+        """dasel select -f package.json | grep -o '"version": "[^"]*"'""",
+    ),
+    # Apostrophes in two inline comments must not join the jq line and the
+    # grep line into one statement (seventh review of #133).
+    (
+        "Apostrophe in Kommentaren",
+        "DENY",
+        "jq -r '.version' package.json  # what's set\ngrep -oE 'version[^,]+' composer.json  # composer's version",
+    ),
+    # A redirection is not the filter; the file on stdin has none (second
+    # review of #133). A filter may mention a structured name, and its `;`
+    # stays inside the quotes.
+    (
+        "jq < Datei ohne Filter",
+        "DENY",
+        """jq < package.json | grep -oE '"version": "[^"]+"'""",
+    ),
+    (
+        "yq -P < Datei ohne Filter",
+        "DENY",
+        """yq -P < ci.yaml | grep -oE 'image: [^ ]+'""",
+    ),
+    ("jq 2>/dev/null < Datei", "DENY", """jq 2>/dev/null < a.json | grep -o x"""),
+    ("jq 2> Datei vor .", "DENY", """jq 2> err.txt . a.json | grep -o x"""),
+    ("jq Filter < Datei", "durch", """jq -r '.a' < a.json | grep -o x"""),
+    (
+        "Filter nennt .yaml",
+        "DENY",
+        """jq -r 'select(.name|endswith(".yaml"))|.path' idx.json | grep -o x""",
+    ),
+    # A `;` inside the filter still splits the statement, as on main, so this
+    # stays denied (a quote-aware split let comments with apostrophes merge
+    # two lines; seventh review of #133).
+    (
+        "Filter mit ; bleibt gesperrt",
+        "DENY",
+        """jq -r '.a | sub("x";"y")' a.json | grep -oE '^[a-z]+'""",
+    ),
+    (
+        "mlr wandelt nur um",
+        "DENY",
+        """mlr --icsv --ojson cat a.csv | grep -oE '"id": [0-9]+'""",
+    ),
+    ("cat vor jq bleibt gesperrt", "DENY", """cat a.json | jq -r '.a' | grep -o x"""),
+    (
+        "grep vor jq bleibt gesperrt",
+        "DENY",
+        """grep -oE '"v": "[^"]+"' a.json | jq -R .""",
+    ),
+    (
+        "zweite Datei ohne Parser bleibt gesperrt",
+        "DENY",
+        """jq -r '.a' a.json | grep -o -f - b.json""",
+    ),
     # The short form must not exempt a plain `grep -q` on a file — that is the
     # case this hook exists for, and a bare `-q` appears in it.
     (

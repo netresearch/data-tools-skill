@@ -817,6 +817,118 @@ def _executable_text(cmd: str) -> str:
     return ";\n".join(_executable_units(cmd))
 
 
+# A file read by a query tool in its own stage: `jq -r '.a' log.jsonl | grep -o …`
+# greps jq's OUTPUT, the same text the --jq exemption above lets through for an
+# API answer. Only the query tools count here: mlr and qsv convert one format
+# into another, so their output is still structured. The identity filter
+# (`jq '.' a.json`) only reformats the file and does not count either.
+QUERY_TOOLS = frozenset({"jq", "yq", "dasel"})
+# Options that take values, per tool, so that a value (`-o json`, `--arg k v`)
+# is not read as the filter.
+VALUE_OPTIONS = {
+    "jq": {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2, "--indent": 1},
+    "yq": {
+        "-o": 1,
+        "--output-format": 1,
+        "-p": 1,
+        "--input-format": 1,
+        "-I": 1,
+        "--indent": 1,
+    },
+    "dasel": {"-f": 1, "--file": 1, "-r": 1, "--read": 1, "-w": 1, "--write": 1},
+}
+YQ_SUBCOMMANDS = frozenset({"e", "eval", "ea", "eval-all"})
+# A command substitution in the stage can hand a file's text to the filter
+# (`jq -rn --arg c "$(cat a.json)" '$c'`, `C="$(cat a.json)" jq …`), so such a
+# stage does not count as a query, whatever the substitution reads.
+SUBSTITUTION_MARKS = ("$(", "`", "<(")
+
+
+def _filter_of(tool: str, args: list[str]) -> str | None:
+    """The first word of a query tool's arguments that is not an option or its value."""
+    options = VALUE_OPTIONS[tool]
+    positional: list[str] = []
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word.startswith("-") and word != "-":
+            name, has_value, _ = word.partition("=")
+            index += 1 + (0 if has_value else options.get(name, 0))
+            continue
+        positional.append(word)
+        index += 1
+    if tool == "yq" and positional and positional[0] in YQ_SUBCOMMANDS:
+        positional = positional[1:]
+    return positional[0] if positional else None
+
+
+def _reads_raw_text(word: str) -> bool:
+    """`-R`/`--raw-input`, a short cluster holding R (`-Rr`), or `--rawfile`.
+
+    With them jq hands the file's lines to the filter as strings, so the
+    filter works like a line grep over the file's own text.
+    """
+    if word in ("--raw-input", "--rawfile"):
+        return True
+    return (
+        len(word) > 1
+        and word[0] == "-"
+        and word[1] != "-"
+        and word[1:].isalpha()
+        and "R" in word[1:]
+    )
+
+
+def _queried_by_parser(stage: str) -> bool:
+    """True when the stage's command is a query tool with a single-quoted filter.
+
+    Only a single-quoted first word counts as a filter, and `'.'` is the
+    identity. Telling an unquoted filter (`jq -r .name a.json`) from a file
+    (`yq ci.yaml`, `yq -o json "$HOME/a.yaml"`, `yq .github/workflows/*.yml`)
+    took a guess at shell syntax that review found wrong three rounds in a row,
+    so an unquoted or double-quoted first word keeps the statement structured.
+    A quoted word can still be the file (`yq 'ci.yml'`), so a filter that
+    names a structured file does not count either, nor does an empty one.
+    """
+    if any(mark in stage for mark in SUBSTITUTION_MARKS):
+        return False
+    spans = _shell_word_spans(stage)
+    words = stage.split() if spans is None else [stage[a:b] for a, b in spans]
+    for index, word in enumerate(words):
+        if "=" in word and not word.startswith(("-", "'", '"')):
+            continue
+        tool = word.rsplit("/", 1)[-1]
+        if tool not in QUERY_TOOLS:
+            return False
+        if tool == "jq" and any(_reads_raw_text(w) for w in words[index + 1 :]):
+            return False
+        found = _filter_of(tool, words[index + 1 :])
+        body = found.strip("'").strip() if found else ""
+        return (
+            found is not None
+            and found.startswith("'")
+            and found.endswith("'")
+            and body not in ("", ".")
+            and not re.search(STRUCT, found, re.IGNORECASE)
+        )
+    return False
+
+
+def _files_read_by_parser(stmt: str) -> bool:
+    """True when every stage that names a structured file is a query tool.
+
+    The stages are cut outside quotes, because a jq filter routinely holds a
+    `|`. A file that any other stage names (`cat a.json | jq … | grep`,
+    `grep -o … a.json | jq`) keeps the statement structured.
+    """
+    named = [
+        stmt[start:end]
+        for start, end in _unquoted_stages(stmt)
+        if _stage_names_structured(stmt[start:end])
+    ]
+    return bool(named) and all(_queried_by_parser(stage) for stage in named)
+
+
 def reads_structured(stmt: str) -> bool:
     """True when the statement's input is structured data.
 
@@ -826,7 +938,7 @@ def reads_structured(stmt: str) -> bool:
     advisory level stays filename-based on purpose, so an ordinary
     `gh api … | head` does not start warning.
     """
-    if _names_structured(stmt):
+    if _names_structured(stmt) and not _files_read_by_parser(stmt):
         return True
     return (
         _calls_json_api(stmt) and not _api_parsed(stmt) and not _api_answers_raw(stmt)

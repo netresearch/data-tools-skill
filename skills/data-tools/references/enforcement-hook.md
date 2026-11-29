@@ -87,6 +87,18 @@ Each of these was a false positive first, then a rule:
   `| jq`) the stream is text, and grepping text is what one does with it. The
   short form is recognised only between `gh api` and the next pipe: a bare `-q`
   anywhere else is `grep -q`, and exempting that would open the hook's main case.
+- `jq -r '.message.content' s.jsonl | grep -o 'pr-merge[^;]*'` — a structured
+  file read by `jq`, `yq` or `dasel` in its own stage reaches the text tool as
+  that tool's output, the same text as after `--jq`. The stage needs a
+  single-quoted filter of its own that names no structured file (`yq 'ci.yml'`
+  quotes the file, not a filter). Still denied: the identity filter or no filter
+  at all, which print the whole document (`jq '.' a.json`, `jq < a.json`,
+  `yq ci.yaml`, `yq -o json ci.yaml`, `dasel -f a.json`); an unquoted filter
+  (`jq -r .name a.json`), which the hook cannot tell from a file name; `jq -R`
+  and `--rawfile`, which feed the file's text to the filter, and a query stage
+  holding `$(…)`, backticks or `<(…)` for the same reason; a
+  converter (`mlr`/`qsv` emit another structured format); and a statement where
+  any other stage names a structured file (`cat a.json | jq … | grep -o …`).
 - `glab api "projects/$P/repository/files/Dockerfile/raw?ref=main" | grep -o
   'sha256:[0-9a-f]*'` — a raw-file endpoint (GitLab `repository/files/…/raw`
   and `repository/blobs/…/raw`, GitHub `gh api …/contents/…` with
