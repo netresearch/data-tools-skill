@@ -838,6 +838,10 @@ VALUE_OPTIONS = {
     "dasel": {"-f": 1, "--file": 1, "-r": 1, "--read": 1, "-w": 1, "--write": 1},
 }
 YQ_SUBCOMMANDS = frozenset({"e", "eval", "ea", "eval-all"})
+# A command substitution in the stage can hand a file's text to the filter
+# (`jq -rn --arg c "$(cat a.json)" '$c'`, `C="$(cat a.json)" jq …`), so such a
+# stage does not count as a query, whatever the substitution reads.
+SUBSTITUTION_MARKS = ("$(", "`", "<(")
 
 
 def _filter_of(tool: str, args: list[str]) -> str | None:
@@ -886,6 +890,8 @@ def _queried_by_parser(stage: str) -> bool:
     A quoted word can still be the file (`yq 'ci.yml'`), so a filter that
     names a structured file does not count either, nor does an empty one.
     """
+    if any(mark in stage for mark in SUBSTITUTION_MARKS):
+        return False
     spans = _shell_word_spans(stage)
     words = stage.split() if spans is None else [stage[a:b] for a, b in spans]
     for index, word in enumerate(words):

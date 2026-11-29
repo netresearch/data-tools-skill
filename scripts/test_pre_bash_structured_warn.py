@@ -825,6 +825,28 @@ VERDICT_CASES = [
         "durch",
         """jq -rc '.items[]' a.json | grep -o x""",
     ),
+    # A command substitution in the jq stage can hand it the file's text
+    # (sixth review of #133); such a stage stays structured.
+    (
+        "jq --arg mit $(cat …)",
+        "DENY",
+        """jq -rn --arg c "$(cat package.json)" '$c' | grep -o '"version": "[^"]*"'""",
+    ),
+    (
+        "jq --arg mit Backticks",
+        "DENY",
+        """jq -rn --arg c "`cat package.json`" '$c' | grep -o '"version": "[^"]*"'""",
+    ),
+    (
+        "Umgebungsvariable aus $(cat …)",
+        "DENY",
+        """C="$(cat package.json)" jq -rn 'env.C' | grep -o '"version": "[^"]*"'""",
+    ),
+    (
+        "jq --args mit $(cat …)",
+        "DENY",
+        """jq -rn '$ARGS.positional[]' --args "$(cat a.json)" | grep -o x""",
+    ),
     (
         "yq ueber Glob",
         "DENY",
