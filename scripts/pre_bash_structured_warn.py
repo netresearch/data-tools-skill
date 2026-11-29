@@ -820,13 +820,11 @@ def _executable_text(cmd: str) -> str:
 # A file read by a query tool in its own stage: `jq -r '.a' log.jsonl | grep -o …`
 # greps jq's OUTPUT, the same text the --jq exemption above lets through for an
 # API answer. Only the query tools count here: mlr and qsv convert one format
-# into another, so their output is still structured. An identity filter
-# (`jq . a.json`) only reformats the file and does not count either.
+# into another, so their output is still structured. The identity filter
+# (`jq '.' a.json`) only reformats the file and does not count either.
 QUERY_TOOLS = frozenset({"jq", "yq", "dasel"})
-IDENTITY_FILTERS = frozenset({".", "'.'", '"."'})
 # Options that take values, per tool, so that a value (`-o json`, `--arg k v`)
-# is not read as the filter. A missing filter is the identity: `yq ci.yaml`,
-# `yq -o json ci.yaml` and `dasel -f a.json` print the whole document.
+# is not read as the filter.
 VALUE_OPTIONS = {
     "jq": {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2, "--indent": 1},
     "yq": {
@@ -840,11 +838,6 @@ VALUE_OPTIONS = {
     "dasel": {"-f": 1, "--file": 1, "-r": 1, "--read": 1, "-w": 1, "--write": 1},
 }
 YQ_SUBCOMMANDS = frozenset({"e", "eval", "ea", "eval-all"})
-# A redirection is no filter: `jq < a.json` has none. A bare operator takes the
-# next word as its target; `2>/dev/null` and `<a.json` carry it in the word.
-BARE_REDIRECTION = re.compile(r"\d*(?:<<<|<>|>>|>&|&>|<|>)")
-# The first word is the file itself, not a filter: `yq ci.yaml`.
-BARE_PATH = re.compile(r"[\w./~-]+")
 
 
 def _filter_of(tool: str, args: list[str]) -> str | None:
@@ -854,9 +847,6 @@ def _filter_of(tool: str, args: list[str]) -> str | None:
     index = 0
     while index < len(args):
         word = args[index]
-        if REDIRECTION.match(word):
-            index += 2 if BARE_REDIRECTION.fullmatch(word) else 1
-            continue
         if word.startswith("-") and word != "-":
             name, has_value, _ = word.partition("=")
             index += 1 + (0 if has_value else options.get(name, 0))
@@ -869,10 +859,13 @@ def _filter_of(tool: str, args: list[str]) -> str | None:
 
 
 def _queried_by_parser(stage: str) -> bool:
-    """True when the stage's command is a query tool with a filter of its own.
+    """True when the stage's command is a query tool with a single-quoted filter.
 
-    No filter, the identity filter, or a first word that is the file itself
-    (`yq ci.yaml`) leaves the whole document on the pipe.
+    Only a single-quoted first word counts as a filter, and `'.'` is the
+    identity. Telling an unquoted filter (`jq -r .name a.json`) from a file
+    (`yq ci.yaml`, `yq -o json "$HOME/a.yaml"`, `yq .github/workflows/*.yml`)
+    took a guess at shell syntax that review found wrong three rounds in a row,
+    so an unquoted or double-quoted first word keeps the statement structured.
     """
     spans = _shell_word_spans(stage)
     words = stage.split() if spans is None else [stage[a:b] for a, b in spans]
@@ -885,11 +878,9 @@ def _queried_by_parser(stage: str) -> bool:
         found = _filter_of(tool, words[index + 1 :])
         return (
             found is not None
-            and found not in IDENTITY_FILTERS
-            and not (
-                BARE_PATH.fullmatch(found.strip("'\""))
-                and re.search(STRUCT, found, re.IGNORECASE)
-            )
+            and found.startswith("'")
+            and found.endswith("'")
+            and found.strip("'").strip() != "."
         )
     return False
 

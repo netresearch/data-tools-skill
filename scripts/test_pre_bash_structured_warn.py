@@ -771,7 +771,40 @@ VERDICT_CASES = [
     ("yq -o json mit Filter", "durch", """yq -o json '.jobs' ci.yaml | grep -o x"""),
     ("dasel mit Selektor", "durch", """dasel -f a.json '.name' | grep -o x"""),
     ("jq --arg mit Filter", "durch", """jq --arg k v '.[$k]' a.json | grep -o x"""),
-    ("jq -f Programmdatei", "durch", """jq -f prog.jq a.json | grep -o x"""),
+    # An unquoted first word is not taken as a filter (third review of #133):
+    # it may be a file, a glob or an expansion. These stay denied, as on main.
+    ("jq -f Programmdatei", "DENY", """jq -f prog.jq a.json | grep -o x"""),
+    (
+        "jq-Filter ohne Anfuehrungszeichen",
+        "DENY",
+        """jq -r .name package.json | grep -o x""",
+    ),
+    (
+        "quotierter Identitaetsfilter",
+        "DENY",
+        """jq -c '.' a.json | grep -oE '"id":[0-9]+'""",
+    ),
+    (
+        "yq ueber Glob",
+        "DENY",
+        """yq -o json .github/workflows/*.yml | grep -o '"uses": "[^"]*"'""",
+    ),
+    (
+        "yq ueber $HOME-Pfad",
+        "DENY",
+        """yq -o json "$HOME/.config/app.yaml" | grep -o '"token": "[^"]*"'""",
+    ),
+    (
+        "dasel select ohne Selektor",
+        "DENY",
+        """dasel select -f package.json | grep -o '"version": "[^"]*"'""",
+    ),
+    # The quote-aware statement split keeps an awk program whole at its `;`.
+    (
+        "awk-Programm mit ; aus .json",
+        "DENY",
+        """awk -F'"' '/"version"/{print $4; exit}' package.json""",
+    ),
     # A redirection is not the filter; the file on stdin has none (second
     # review of #133). A filter may mention a structured name, and its `;`
     # stays inside the quotes.
