@@ -817,6 +817,43 @@ def _executable_text(cmd: str) -> str:
     return ";\n".join(_executable_units(cmd))
 
 
+# A file read by a query tool in its own stage: `jq -r '.a' log.jsonl | grep -o …`
+# greps jq's OUTPUT, the same text the --jq exemption above lets through for an
+# API answer. Only the query tools count here: mlr and qsv convert one format
+# into another, so their output is still structured. An identity filter
+# (`jq . a.json`) only reformats the file and does not count either.
+QUERY_TOOLS = frozenset({"jq", "yq", "dasel"})
+IDENTITY_FILTERS = frozenset({".", "'.'", '"."'})
+
+
+def _queried_by_parser(stage: str) -> bool:
+    """True when the stage's command is a query tool with a non-identity filter."""
+    words = stage.split()
+    for index, word in enumerate(words):
+        if "=" in word and not word.startswith(("-", "'", '"')):
+            continue
+        if word.rsplit("/", 1)[-1] not in QUERY_TOOLS:
+            return False
+        rest = [w for w in words[index + 1 :] if not w.startswith("-")]
+        return bool(rest) and rest[0] not in IDENTITY_FILTERS
+    return False
+
+
+def _files_read_by_parser(stmt: str) -> bool:
+    """True when every stage that names a structured file is a query tool.
+
+    The stages are cut outside quotes, because a jq filter routinely holds a
+    `|`. A file that any other stage names (`cat a.json | jq … | grep`,
+    `grep -o … a.json | jq`) keeps the statement structured.
+    """
+    named = [
+        stmt[start:end]
+        for start, end in _unquoted_stages(stmt)
+        if _stage_names_structured(stmt[start:end])
+    ]
+    return bool(named) and all(_queried_by_parser(stage) for stage in named)
+
+
 def reads_structured(stmt: str) -> bool:
     """True when the statement's input is structured data.
 
@@ -826,7 +863,7 @@ def reads_structured(stmt: str) -> bool:
     advisory level stays filename-based on purpose, so an ordinary
     `gh api … | head` does not start warning.
     """
-    if _names_structured(stmt):
+    if _names_structured(stmt) and not _files_read_by_parser(stmt):
         return True
     return (
         _calls_json_api(stmt) and not _api_parsed(stmt) and not _api_answers_raw(stmt)

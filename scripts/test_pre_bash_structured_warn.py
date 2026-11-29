@@ -730,6 +730,43 @@ VERDICT_CASES = [
         "durch",
         """gh api repos/o/r/pulls | jq -r '.[].title'""",
     ),
+    # The same holds for a file that jq reads in its own stage: grep sees jq's
+    # output. Observed 2026-11-29 in a retro over a session transcript.
+    (
+        "jq liest .jsonl, grep -o liest jq",
+        "durch",
+        """jq -r '.message.content' s.jsonl | tr '\\n' ' ' | grep -o -E 'pr-merge[^;]{0,40}'""",
+    ),
+    (
+        "jq-Filter mit | liest .json, grep -o liest jq",
+        "durch",
+        """jq -r '.items[] | .name' a.json | grep -oE '^[a-z]+'""",
+    ),
+    (
+        "yq liest .yaml, awk liest yq",
+        "durch",
+        """yq '.jobs' ci.yaml | awk -F: '{print $1}'""",
+    ),
+    # …but only a query reads the structure. The identity filter reformats the
+    # file, a converter emits another structured format, and a file that any
+    # other stage reads is still grepped as structure.
+    ("jq . reformatiert nur", "DENY", """jq . a.json | grep -oE '"name": "[^"]+"'"""),
+    (
+        "mlr wandelt nur um",
+        "DENY",
+        """mlr --icsv --ojson cat a.csv | grep -oE '"id": [0-9]+'""",
+    ),
+    ("cat vor jq bleibt gesperrt", "DENY", """cat a.json | jq -r '.a' | grep -o x"""),
+    (
+        "grep vor jq bleibt gesperrt",
+        "DENY",
+        """grep -oE '"v": "[^"]+"' a.json | jq -R .""",
+    ),
+    (
+        "zweite Datei ohne Parser bleibt gesperrt",
+        "DENY",
+        """jq -r '.a' a.json | grep -o -f - b.json""",
+    ),
     # The short form must not exempt a plain `grep -q` on a file — that is the
     # case this hook exists for, and a bare `-q` appears in it.
     (
