@@ -866,6 +866,8 @@ def _queried_by_parser(stage: str) -> bool:
     (`yq ci.yaml`, `yq -o json "$HOME/a.yaml"`, `yq .github/workflows/*.yml`)
     took a guess at shell syntax that review found wrong three rounds in a row,
     so an unquoted or double-quoted first word keeps the statement structured.
+    A quoted word can still be the file (`yq 'ci.yml'`), so a filter that
+    names a structured file does not count either, nor does an empty one.
     """
     spans = _shell_word_spans(stage)
     words = stage.split() if spans is None else [stage[a:b] for a, b in spans]
@@ -876,11 +878,13 @@ def _queried_by_parser(stage: str) -> bool:
         if tool not in QUERY_TOOLS:
             return False
         found = _filter_of(tool, words[index + 1 :])
+        body = found.strip("'").strip() if found else ""
         return (
             found is not None
             and found.startswith("'")
             and found.endswith("'")
-            and found.strip("'").strip() != "."
+            and body not in ("", ".")
+            and not re.search(STRUCT, found, re.IGNORECASE)
         )
     return False
 

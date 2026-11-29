@@ -784,6 +784,20 @@ VERDICT_CASES = [
         "DENY",
         """jq -c '.' a.json | grep -oE '"id":[0-9]+'""",
     ),
+    # A single-quoted word can be the file itself; yq then prints it whole
+    # (fourth review of #133). A filter naming a structured file stays denied.
+    (
+        "yq mit quotiertem Pfad",
+        "DENY",
+        """yq '.github/workflows/ci.yml' | grep -o 'uses: [^ ]*'""",
+    ),
+    (
+        "yq -o json mit quotiertem Pfad",
+        "DENY",
+        """yq -o json '.github/workflows/ci.yml' | grep -o '"uses": "[^"]*"'""",
+    ),
+    ("yq e mit quotiertem Pfad", "DENY", """yq e 'ci.yaml' | grep -o 'image: .*'"""),
+    ("leerer jq-Filter", "DENY", """jq -r '' a.json | grep -o x"""),
     (
         "yq ueber Glob",
         "DENY",
@@ -823,7 +837,7 @@ VERDICT_CASES = [
     ("jq Filter < Datei", "durch", """jq -r '.a' < a.json | grep -o x"""),
     (
         "Filter nennt .yaml",
-        "durch",
+        "DENY",
         """jq -r 'select(.name|endswith(".yaml"))|.path' idx.json | grep -o x""",
     ),
     (

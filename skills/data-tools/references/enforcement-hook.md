@@ -90,7 +90,8 @@ Each of these was a false positive first, then a rule:
 - `jq -r '.message.content' s.jsonl | grep -o 'pr-merge[^;]*'` — a structured
   file read by `jq`, `yq` or `dasel` in its own stage reaches the text tool as
   that tool's output, the same text as after `--jq`. The stage needs a
-  single-quoted filter of its own. Still denied: the identity filter or no filter
+  single-quoted filter of its own that names no structured file (`yq 'ci.yml'`
+  quotes the file, not a filter). Still denied: the identity filter or no filter
   at all, which print the whole document (`jq '.' a.json`, `jq < a.json`,
   `yq ci.yaml`, `yq -o json ci.yaml`, `dasel -f a.json`); an unquoted filter
   (`jq -r .name a.json`), which the hook cannot tell from a file name; a
