@@ -840,6 +840,11 @@ VALUE_OPTIONS = {
     "dasel": {"-f": 1, "--file": 1, "-r": 1, "--read": 1, "-w": 1, "--write": 1},
 }
 YQ_SUBCOMMANDS = frozenset({"e", "eval", "ea", "eval-all"})
+# A redirection is no filter: `jq < a.json` has none. A bare operator takes the
+# next word as its target; `2>/dev/null` and `<a.json` carry it in the word.
+BARE_REDIRECTION = re.compile(r"\d*(?:<<<|<>|>>|>&|&>|<|>)")
+# The first word is the file itself, not a filter: `yq ci.yaml`.
+BARE_PATH = re.compile(r"[\w./~-]+")
 
 
 def _filter_of(tool: str, args: list[str]) -> str | None:
@@ -849,6 +854,9 @@ def _filter_of(tool: str, args: list[str]) -> str | None:
     index = 0
     while index < len(args):
         word = args[index]
+        if REDIRECTION.match(word):
+            index += 2 if BARE_REDIRECTION.fullmatch(word) else 1
+            continue
         if word.startswith("-") and word != "-":
             name, has_value, _ = word.partition("=")
             index += 1 + (0 if has_value else options.get(name, 0))
@@ -866,7 +874,8 @@ def _queried_by_parser(stage: str) -> bool:
     No filter, the identity filter, or a first word that is the file itself
     (`yq ci.yaml`) leaves the whole document on the pipe.
     """
-    words = stage.split()
+    spans = _shell_word_spans(stage)
+    words = stage.split() if spans is None else [stage[a:b] for a, b in spans]
     for index, word in enumerate(words):
         if "=" in word and not word.startswith(("-", "'", '"')):
             continue
@@ -877,7 +886,10 @@ def _queried_by_parser(stage: str) -> bool:
         return (
             found is not None
             and found not in IDENTITY_FILTERS
-            and not re.search(STRUCT, found, re.IGNORECASE)
+            and not (
+                BARE_PATH.fullmatch(found.strip("'\""))
+                and re.search(STRUCT, found, re.IGNORECASE)
+            )
         )
     return False
 
@@ -916,7 +928,7 @@ def reads_structured(stmt: str) -> bool:
 def extracts_from_structured(cmd: str) -> bool:
     """True when one statement both reads structured data and extracts from it."""
     for stmt in (
-        s for unit in _executable_units(cmd) for s in STATEMENT_SPLIT.split(unit)
+        s for unit in _executable_units(cmd) for s in _unquoted_statements(unit)
     ):
         if ECHOES_TEXT.match(stmt):
             continue

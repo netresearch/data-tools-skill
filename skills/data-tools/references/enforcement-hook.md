@@ -91,8 +91,8 @@ Each of these was a false positive first, then a rule:
   file read by `jq`, `yq` or `dasel` in its own stage reaches the text tool as
   that tool's output, the same text as after `--jq`. The stage needs a filter of
   its own. Still denied: the identity filter or no filter at all, which print the
-  whole document (`jq . a.json`, `yq ci.yaml`, `yq e . ci.yaml`, `yq -o json
-  ci.yaml`, `dasel -f a.json`); a converter (`mlr`/`qsv` emit another structured
+  whole document (`jq . a.json`, `jq < a.json`, `yq ci.yaml`, `yq e . ci.yaml`,
+  `yq -o json ci.yaml`, `dasel -f a.json`); a converter (`mlr`/`qsv` emit another structured
   format); and a statement where any other stage names a structured file
   (`cat a.json | jq … | grep -o …`).
 - `glab api "projects/$P/repository/files/Dockerfile/raw?ref=main" | grep -o

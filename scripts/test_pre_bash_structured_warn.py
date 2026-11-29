@@ -772,6 +772,32 @@ VERDICT_CASES = [
     ("dasel mit Selektor", "durch", """dasel -f a.json '.name' | grep -o x"""),
     ("jq --arg mit Filter", "durch", """jq --arg k v '.[$k]' a.json | grep -o x"""),
     ("jq -f Programmdatei", "durch", """jq -f prog.jq a.json | grep -o x"""),
+    # A redirection is not the filter; the file on stdin has none (second
+    # review of #133). A filter may mention a structured name, and its `;`
+    # stays inside the quotes.
+    (
+        "jq < Datei ohne Filter",
+        "DENY",
+        """jq < package.json | grep -oE '"version": "[^"]+"'""",
+    ),
+    (
+        "yq -P < Datei ohne Filter",
+        "DENY",
+        """yq -P < ci.yaml | grep -oE 'image: [^ ]+'""",
+    ),
+    ("jq 2>/dev/null < Datei", "DENY", """jq 2>/dev/null < a.json | grep -o x"""),
+    ("jq 2> Datei vor .", "DENY", """jq 2> err.txt . a.json | grep -o x"""),
+    ("jq Filter < Datei", "durch", """jq -r '.a' < a.json | grep -o x"""),
+    (
+        "Filter nennt .yaml",
+        "durch",
+        """jq -r 'select(.name|endswith(".yaml"))|.path' idx.json | grep -o x""",
+    ),
+    (
+        "Filter mit ;",
+        "durch",
+        """jq -r '.a | sub("x";"y")' a.json | grep -oE '^[a-z]+'""",
+    ),
     (
         "mlr wandelt nur um",
         "DENY",
