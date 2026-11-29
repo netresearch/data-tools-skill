@@ -89,10 +89,12 @@ Each of these was a false positive first, then a rule:
   anywhere else is `grep -q`, and exempting that would open the hook's main case.
 - `jq -r '.message.content' s.jsonl | grep -o 'pr-merge[^;]*'` — a structured
   file read by `jq`, `yq` or `dasel` in its own stage reaches the text tool as
-  that tool's output, the same text as after `--jq`. Still denied: the identity
-  filter (`jq . a.json | grep -o …` only reformats the file), a converter
-  (`mlr`/`qsv` emit another structured format), and a statement where any
-  other stage names a structured file (`cat a.json | jq … | grep -o …`).
+  that tool's output, the same text as after `--jq`. The stage needs a filter of
+  its own. Still denied: the identity filter or no filter at all, which print the
+  whole document (`jq . a.json`, `yq ci.yaml`, `yq e . ci.yaml`, `yq -o json
+  ci.yaml`, `dasel -f a.json`); a converter (`mlr`/`qsv` emit another structured
+  format); and a statement where any other stage names a structured file
+  (`cat a.json | jq … | grep -o …`).
 - `glab api "projects/$P/repository/files/Dockerfile/raw?ref=main" | grep -o
   'sha256:[0-9a-f]*'` — a raw-file endpoint (GitLab `repository/files/…/raw`
   and `repository/blobs/…/raw`, GitHub `gh api …/contents/…` with

@@ -751,6 +751,27 @@ VERDICT_CASES = [
     # file, a converter emits another structured format, and a file that any
     # other stage reads is still grepped as structure.
     ("jq . reformatiert nur", "DENY", """jq . a.json | grep -oE '"name": "[^"]+"'"""),
+    # yq and dasel without a filter print the whole document, also behind yq's
+    # eval subcommand or an output-format option (found in review of #133).
+    ("yq ohne Filter", "DENY", """yq ci.yaml | grep -oE 'image: [^ ]+'"""),
+    ("yq e . reformatiert nur", "DENY", """yq e . ci.yaml | grep -oE 'image: [^ ]+'"""),
+    ("yq -P ohne Filter", "DENY", """yq -P ci.yaml | grep -oE 'image: [^ ]+'"""),
+    (
+        "yq -o json ohne Filter",
+        "DENY",
+        """yq -o json ci.yaml | grep -oE '"image": "[^"]+"'""",
+    ),
+    ("dasel ohne Selektor", "DENY", """dasel -f a.json | grep -oE '"v": "[^"]+"'"""),
+    ("jq --arg vor ., identisch", "DENY", """jq --arg k v . a.json | grep -o x"""),
+    (
+        "yq eval mit Filter",
+        "durch",
+        """yq eval '.jobs' ci.yaml | awk -F: '{print $1}'""",
+    ),
+    ("yq -o json mit Filter", "durch", """yq -o json '.jobs' ci.yaml | grep -o x"""),
+    ("dasel mit Selektor", "durch", """dasel -f a.json '.name' | grep -o x"""),
+    ("jq --arg mit Filter", "durch", """jq --arg k v '.[$k]' a.json | grep -o x"""),
+    ("jq -f Programmdatei", "durch", """jq -f prog.jq a.json | grep -o x"""),
     (
         "mlr wandelt nur um",
         "DENY",

@@ -824,18 +824,61 @@ def _executable_text(cmd: str) -> str:
 # (`jq . a.json`) only reformats the file and does not count either.
 QUERY_TOOLS = frozenset({"jq", "yq", "dasel"})
 IDENTITY_FILTERS = frozenset({".", "'.'", '"."'})
+# Options that take values, per tool, so that a value (`-o json`, `--arg k v`)
+# is not read as the filter. A missing filter is the identity: `yq ci.yaml`,
+# `yq -o json ci.yaml` and `dasel -f a.json` print the whole document.
+VALUE_OPTIONS = {
+    "jq": {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2, "--indent": 1},
+    "yq": {
+        "-o": 1,
+        "--output-format": 1,
+        "-p": 1,
+        "--input-format": 1,
+        "-I": 1,
+        "--indent": 1,
+    },
+    "dasel": {"-f": 1, "--file": 1, "-r": 1, "--read": 1, "-w": 1, "--write": 1},
+}
+YQ_SUBCOMMANDS = frozenset({"e", "eval", "ea", "eval-all"})
+
+
+def _filter_of(tool: str, args: list[str]) -> str | None:
+    """The first word of a query tool's arguments that is not an option or its value."""
+    options = VALUE_OPTIONS[tool]
+    positional: list[str] = []
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word.startswith("-") and word != "-":
+            name, has_value, _ = word.partition("=")
+            index += 1 + (0 if has_value else options.get(name, 0))
+            continue
+        positional.append(word)
+        index += 1
+    if tool == "yq" and positional and positional[0] in YQ_SUBCOMMANDS:
+        positional = positional[1:]
+    return positional[0] if positional else None
 
 
 def _queried_by_parser(stage: str) -> bool:
-    """True when the stage's command is a query tool with a non-identity filter."""
+    """True when the stage's command is a query tool with a filter of its own.
+
+    No filter, the identity filter, or a first word that is the file itself
+    (`yq ci.yaml`) leaves the whole document on the pipe.
+    """
     words = stage.split()
     for index, word in enumerate(words):
         if "=" in word and not word.startswith(("-", "'", '"')):
             continue
-        if word.rsplit("/", 1)[-1] not in QUERY_TOOLS:
+        tool = word.rsplit("/", 1)[-1]
+        if tool not in QUERY_TOOLS:
             return False
-        rest = [w for w in words[index + 1 :] if not w.startswith("-")]
-        return bool(rest) and rest[0] not in IDENTITY_FILTERS
+        found = _filter_of(tool, words[index + 1 :])
+        return (
+            found is not None
+            and found not in IDENTITY_FILTERS
+            and not re.search(STRUCT, found, re.IGNORECASE)
+        )
     return False
 
 
