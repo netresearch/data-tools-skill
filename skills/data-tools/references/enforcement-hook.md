@@ -137,9 +137,12 @@ Each of these was a false positive first, then a rule:
   do not count, and without them neither does the first operand; a `|`
   inside the quoted pattern (`'a.json\|b'`) stays part of it. The other
   operands count: `grep -o version package.json` stays denied. A grep without
-  a file operand, or with `-` as its only one, reads stdin and keeps its
-  pattern counted, as do `xargs grep` and `git grep`. So does a stage whose
-  pattern word runs into an unquoted redirection (`version<package.json`).
+  a file operand, or with `-` as its only one, reads stdin: its pattern does
+  not count either, because its input comes from another stage or a
+  redirection, which count as they stand (`cat a.json | grep -o x`,
+  `grep -o x - <a.json` stay denied). `xargs grep` and `git grep` keep their
+  pattern counted, and so does a stage whose pattern word runs into an
+  unquoted redirection (`version<package.json`).
 
 ## Verify
 
