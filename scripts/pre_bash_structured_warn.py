@@ -945,20 +945,155 @@ def reads_structured(stmt: str) -> bool:
     )
 
 
+# A redirection on a compound command feeds every command inside it, and a
+# descriptor opened with `exec` feeds every later command that reads it.
+# STATEMENT_SPLIT cuts `{ grep -oE … ; } < package.json` at the `;`, so the
+# grep and the file it reads land in different statements and neither was
+# judged as extraction from a structured file (#137). _inherited_input()
+# links them again without changing the split: a statement inside a `{ … }`,
+# `( … )`, loop, `if` or `case` whose closing word carries a structured
+# stdin redirection, and a statement reading `<&N` from a descriptor that
+# `exec N<file.json` opened, count as reading that file.
+GROUP_TOKEN = re.compile(
+    r"\s*(?:(\()"
+    r"|(\{|!|do|then|else|elif|time|while|until|for|select|if|case)(?=[\s;&|<>()]|$)"
+    r"|(\}|\)|done|fi|esac)(?=[\s;&|<>()]|$))"
+)
+GROUP_CLOSER = {
+    "(": ")",
+    "{": "}",
+    "while": "done",
+    "until": "done",
+    "for": "done",
+    "select": "done",
+    "if": "fi",
+    "case": "esac",
+}
+# After these words the condition or word list follows, not another opener.
+GROUP_HEAD_ENDS = frozenset({"while", "until", "for", "select", "if", "case", "elif"})
+PARENS = re.compile(r"[()]")
+EXEC_WORD = re.compile(r"\s*exec\b")
+# `exec 3<a.json`, `exec {fd}<a.json`, `exec 3<>a.json`, `exec <a.json`.
+EXEC_INPUT = re.compile(r"(\d+|\{\w+\})?<>?(?![<&(])\s*([^\s<>;|&]+)")
+# `<&3`, `0<&3`, `<&3-`, `<&$fd`, `<&"${fd}"`.
+FD_READ = re.compile(r"<&\s*\"?\$?\{?(\w+)\}?")
+PIPE = re.compile(r"\|")
+
+
+def _stdin_sources(stmt: str, fds: set[str]) -> tuple[list[int], list[int]]:
+    """Offsets of the statement's `|` and of its structured stdin redirections.
+
+    A structured redirection is a structured file on stdin (`< a.json`) or a
+    descriptor that `exec` opened on one (`<&3`). Collected once per
+    statement, so each closer looks them up instead of rescanning the rest of
+    the statement.
+    """
+    pipes = [m.start() for m in PIPE.finditer(stmt)]
+    sources = sorted(
+        [
+            m.start()
+            for m in STDIN_FILE.finditer(stmt)
+            if re.search(STRUCT, m.group(1), re.IGNORECASE)
+        ]
+        + [m.start() for m in FD_READ.finditer(stmt) if m.group(1) in fds]
+    )
+    return pipes, sources
+
+
+def _close_group(
+    stack: list[tuple[str, int]],
+    marks: list[int],
+    i: int,
+    word: str,
+    at: int,
+    stdin: tuple[list[int], list[int]],
+) -> None:
+    """Close the innermost open compound command if word is its closing word.
+
+    When the closer at statement i carries a structured stdin redirection
+    between offset at and the next `|` (stdin from _stdin_sources()),
+    statements from the opener up to i are marked.
+    """
+    if not stack or stack[-1][0] != word:
+        return
+    opened = stack.pop()[1]
+    pipes, sources = stdin
+    p = bisect.bisect_left(pipes, at)
+    s = bisect.bisect_left(sources, at)
+    if s < len(sources) and (p == len(pipes) or sources[s] < pipes[p]):
+        marks[opened] += 1
+        marks[i] -= 1
+
+
+def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
+    """Which statements read a structured file through a redirection outside their words.
+
+    One pass over the statements with a stack of open compound commands:
+    `{`, `(`, a loop, `if` and `case` open one where a statement starts with
+    them, and the matching closing word closes it; a `(` or `)` later in a
+    statement counts too, outside the parentheses the statement balances
+    itself. A closer that does not match the innermost open command is
+    ignored, because the split is quote-blind. When a closer carries a
+    structured stdin redirection, every statement from its opener up to it
+    is marked, through a difference array so nesting stays linear. fds
+    collects the descriptors `exec` opened on a structured file; the caller
+    passes the same set to the command's later units, the substitution
+    bodies. Descriptor 0 (`exec < a.json`) marks every later statement.
+    """
+    marks = [0] * (len(stmts) + 1)
+    direct = [False] * len(stmts)
+    stack: list[tuple[str, int]] = []
+    for i, stmt in enumerate(stmts):
+        if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
+            direct[i] = True
+        if EXEC_WORD.match(stmt):
+            for m in EXEC_INPUT.finditer(stmt):
+                if re.search(STRUCT, m.group(2), re.IGNORECASE):
+                    fds.add((m.group(1) or "0").strip("{}"))
+            continue
+        stdin = _stdin_sources(stmt, fds)
+        pos = 0
+        while (m := GROUP_TOKEN.match(stmt, pos)) is not None:
+            pos = m.end()
+            word = m.group(1) or m.group(2)
+            if word is None:
+                _close_group(stack, marks, i, m.group(3), pos, stdin)
+                continue
+            if word in GROUP_CLOSER:
+                stack.append((GROUP_CLOSER[word], i))
+            if word in GROUP_HEAD_ENDS:
+                break
+        depth = 0
+        for m in PARENS.finditer(stmt, pos):
+            if m.group() == "(":
+                depth += 1
+            elif depth:
+                depth -= 1
+            else:
+                _close_group(stack, marks, i, ")", m.end(), stdin)
+        stack.extend([(")", i)] * depth)
+    open_groups = 0
+    for i in range(len(stmts)):
+        open_groups += marks[i]
+        direct[i] = direct[i] or open_groups > 0
+    return direct
+
+
 def extracts_from_structured(cmd: str) -> bool:
     """True when one statement both reads structured data and extracts from it."""
-    for stmt in (
-        s for unit in _executable_units(cmd) for s in STATEMENT_SPLIT.split(unit)
-    ):
-        if ECHOES_TEXT.match(stmt):
-            continue
-        if not reads_structured(stmt):
-            continue
-        if not _extracts(stmt):
-            continue
-        if _counts_or_tests(stmt) or is_cosmetic_locate(stmt):
-            continue
-        return True
+    fds: set[str] = set()
+    for unit in _executable_units(cmd):
+        stmts = STATEMENT_SPLIT.split(unit)
+        for stmt, inherited in zip(stmts, _inherited_input(stmts, fds)):
+            if ECHOES_TEXT.match(stmt):
+                continue
+            if not (inherited or reads_structured(stmt)):
+                continue
+            if not _extracts(stmt):
+                continue
+            if _counts_or_tests(stmt) or is_cosmetic_locate(stmt):
+                continue
+            return True
     return False
 
 

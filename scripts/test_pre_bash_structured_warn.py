@@ -998,6 +998,75 @@ VERDICT_CASES = [
         "DENY",
         """git commit -m "note" && grep -oE '"a": "[^"]+"' f.json""",
     ),
+    # A redirection on a compound command, or a descriptor opened with exec,
+    # feeds the commands inside it (#137). STATEMENT_SPLIT cuts the group at
+    # its `;`, so the grep and the file sat in different statements. The
+    # first two are the commands from the issue, copied as reported.
+    (
+        "{ grep -oE …; } < package.json",
+        "DENY",
+        """{ grep -oE '"version": "[^"]+"'; } < package.json""",
+    ),
+    (
+        "exec 3<package.json; grep -oE … <&3",
+        "DENY",
+        """exec 3<package.json; grep -oE '"version": "[^"]+"' <&3""",
+    ),
+    (
+        "( grep -oE …; ) < package.json",
+        "DENY",
+        """( grep -oE '"version": "[^"]+"'; ) < package.json""",
+    ),
+    (
+        "while read; do grep -oE <<< …; done < f.json",
+        "DENY",
+        """while read -r l; do grep -oE '"v": "[^"]+"' <<< "$l"; done < f.json""",
+    ),
+    ("if …; fi < a.yaml", "DENY", "if true; then grep -oE x; fi < a.yaml"),
+    ("( grep -oE x; cd d ) < a.json", "DENY", "( grep -oE x; cd d ) < a.json"),
+    ("until …; done < a.json", "DENY", "until false; do grep -oE x; done < a.json"),
+    ("for …; done < a.csv", "DENY", "for i in 1; do grep -oE x; done < a.csv"),
+    ("select …; done < a.json", "DENY", "select i in 1; do grep -oE x; done < a.json"),
+    (
+        "case …; esac < a.toml",
+        "DENY",
+        "case $x in a) grep -oE x;; esac < a.toml",
+    ),
+    (
+        "mehrzeilige Gruppe, } < f.json",
+        "DENY",
+        '{\n  grep -oE \'"v": "[^"]+"\'\n} < f.json',
+    ),
+    ('exec {fd}<a.json; <&"$fd"', "DENY", 'exec {fd}<a.json; grep -o x <&"$fd"'),
+    ("exec 3<a.json; { grep -o x; } <&3", "DENY", "exec 3<a.json; { grep -o x; } <&3"),
+    ("exec < a.json; grep -o x", "DENY", "exec < a.json; grep -o x"),
+    ("exec 3<a.json; v=$(grep -o x <&3)", "DENY", "exec 3<a.json; v=$(grep -o x <&3)"),
+    # Controls: a plain file, a count, a redirection on its own line, and
+    # statements outside the group or not reading the descriptor.
+    ("{ grep -oE x; } < notes.txt", "durch", "{ grep -oE x; } < notes.txt"),
+    ("exec 3<notes.txt; grep -o x <&3", "durch", "exec 3<notes.txt; grep -o x <&3"),
+    ("( grep -oE x; ) < notes.txt", "durch", "( grep -oE x; ) < notes.txt"),
+    ("{ grep -c x; } < a.json", "durch", "{ grep -c x; } < a.json"),
+    (
+        "} und < f.json auf getrennten Zeilen",
+        "durch",
+        '{\n  grep -oE \'"v": "[^"]+"\'\n}\n< f.json',
+    ),
+    (
+        "grep auf .txt vor der Gruppe",
+        "durch",
+        "grep -o x notes.txt; { cat; } < a.json",
+    ),
+    (
+        "exec 3<package.json, grep ohne <&3",
+        "durch",
+        "exec 3<package.json; grep -o x notes.txt",
+    ),
+    (
+        "} < a.json in Anfuehrungszeichen",
+        "durch",
+        "echo 'x; } < a.json'; grep -o x notes.txt",
+    ),
 ]
 
 # (name, expected advisory?, command)
@@ -1239,6 +1308,37 @@ TIMED_CASES += [
         "100 KB jq >, dann yq -i",
         "DENY",
         repeated("jq > ") + "\nyq -i '.a = 1' c.yaml",
+    ),
+    # Compound commands and exec descriptors (#137): one pass over the
+    # statements, however many groups there are and however deep they nest.
+    (
+        "100 KB { cat; } < a.json, dann Extraktion",
+        "DENY",
+        repeated("{ cat; } < a.json; ") + "\n{ grep -oE x; } < b.json",
+    ),
+    (
+        "100 KB verschachtelte Gruppen mit < a.json",
+        "durch",
+        "{ " * (LONG // 20) + "cat" + "; } < a.json" * (LONG // 20),
+    ),
+    (
+        "100 KB verschachtelte Subshells mit < a.json",
+        "durch",
+        "( " * (LONG // 20) + "cat" + " ) < a.json" * (LONG // 20),
+    ),
+    ("100 KB exec 3<a.json", "durch", repeated("exec 3<a.json; ")),
+    # Many closers in one statement: each looks for its redirection only up
+    # to the next `|`, through positions collected once per statement.
+    (
+        "100 KB verschachtelte Subshells mit < a.txt",
+        "durch",
+        "( " * (LONG // 20) + "cat" + " ) < a.txt" * (LONG // 20),
+    ),
+    ("100 KB (((cat)))", "durch", "(" * (LONG // 2) + "cat" + ")" * (LONG // 2)),
+    (
+        "100 KB { { cat; } } in einer Anweisung",
+        "durch",
+        "{ " * (LONG // 4) + "cat; " + "} " * (LONG // 4),
     ),
 ]
 
