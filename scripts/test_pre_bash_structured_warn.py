@@ -971,8 +971,23 @@ VERDICT_CASES = [
         "grep -o --regexp=x.json package.json",
     ),
     ("-oex.json auf .md", "durch", "grep -oex.json notes.md"),
-    # `-` is standard input, not a file: the pattern still counts.
-    ("Operand - ist stdin", "DENY", "grep -o 'x.json' - <in.txt"),
+    # A grep reading stdin searches its input FOR the pattern too; the input
+    # comes from another stage or a redirection, which count as they stand
+    # (#134, reversing the stdin rule of #104).
+    (
+        "stdin-grep: Muster nennt .json",
+        "durch",
+        r"""jq -r '.tree[].path' tree.json | grep -oE '[^/]+\.json$'""",
+    ),
+    ("Operand - ist stdin, Muster zaehlt nicht", "durch", "grep -o 'x.json' - <in.txt"),
+    ("grep ohne Operand: Muster zaehlt nicht", "durch", "ls -1 | grep -o 'a.json'"),
+    ("stdin aus .json-Datei bleibt DENY", "DENY", "grep -o 'x' - <a.json"),
+    ("cat .json | grep bleibt DENY", "DENY", "cat a.json | grep -o 'b.json'"),
+    (
+        "Here-String aus .json bleibt DENY",
+        "DENY",
+        'grep -o version <<< "$(cat package.json)"',
+    ),
     ("- neben notes.md: Muster zaehlt nicht", "durch", "grep -o 'x.json' - notes.md"),
     # Nothing structured in sight.
     ("grep auf Textdatei", "durch", "grep -oE 'ERROR' app.log | head -3"),
@@ -1101,16 +1116,17 @@ TIMED_CASES += [
     ("100 KB awk -F nach .json", "durch", "cat a.json " + repeated("awk -F ")),
     ("100 KB grep -a nach .json", "durch", "cat a.json " + repeated("grep -a ")),
     # The -n (locate) and -c/-q/-l (count/test) exemptions are judged only for
-    # a statement that extracts, so these end in `| cut`.
+    # a statement that extracts, so these end in `| cut`, and they name a
+    # pattern (`x`) so that a.json is a file grep reads, not its pattern.
     (
         "100 KB -nnn…5 vor | cut",
         "DENY",
-        "grep -" + repeated("n") + "5 a.json | cut -f1",
+        "grep -" + repeated("n") + "5 x a.json | cut -f1",
     ),
     (
         "100 KB -ccc…5 vor | cut",
         "DENY",
-        "grep -" + repeated("c") + "5 a.json | cut -f1",
+        "grep -" + repeated("c") + "5 x a.json | cut -f1",
     ),
     (
         "100 KB Optionsbuchstaben ohne Wortgrenze",
@@ -1211,7 +1227,7 @@ TIMED_CASES += [
     (
         "100 KB grep in Optionsbuendeln vor | cut",
         "DENY",
-        "grep " + repeated("-xgrep ") + " a.json | cut -f1",
+        "grep " + repeated("-xgrep ") + " x a.json | cut -f1",
     ),
     # …and the verdict at the end of such a command is still the right one.
     (

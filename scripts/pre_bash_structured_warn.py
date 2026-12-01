@@ -116,8 +116,9 @@ WHOLE_TYPE_GLOB = re.compile(
 # every operand is a file. A `-f` file is read, but as a list of patterns:
 # grep prints lines of the operands only, so nothing is extracted from it.
 # Only a stage whose command word is grep, egrep or fgrep is read this way;
-# `xargs grep`, `git grep` and the like keep their names in the check, and so
-# does a grep without a file operand, which reads stdin (`grep -n5 a.json`).
+# `xargs grep`, `git grep` and the like keep their names in the check. A grep
+# that reads stdin has its pattern blanked too: what it reads comes from
+# another stage or a redirection, which are checked as they stand.
 GREP_COMMAND = re.compile(r"[ef]?grep")
 # One shell word: quoted runs, escaped characters and plain characters. Each
 # alternative starts on a character no other one accepts, as in _quoted().
@@ -601,10 +602,9 @@ def _drop_grep_patterns(stage: str) -> str:
     patterns, operands = roles
     if not patterns and operands:  # no -e/-f: the first operand is the pattern
         patterns.append((operands.pop(0), 0))
-    if all(text[j] == "-" for j in operands):
-        # grep reads stdin (no operand, or only `-`): keep the pattern in the
-        # check, as before.
-        return stage
+    # A grep that reads stdin (no operand, or only `-`) gets its input from
+    # another stage or a redirection, and those are judged on their own: the
+    # pattern names nothing grep reads there either (#134).
     out = list(stage)
     for i, start in patterns:
         if i < len(words):
