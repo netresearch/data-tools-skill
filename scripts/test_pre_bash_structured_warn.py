@@ -1156,6 +1156,34 @@ VERDICT_CASES = [
         "DENY",
         "case $1 in\n (v) { grep -oE x; } < a.json;;\nesac",
     ),
+    # Only a literal `;;`/`;&` ends an arm: a blank line, a `;` at a line end
+    # or `&&`/`||` before a newline do not, and a `(` after a background `&`
+    # is a subshell (second review of #140).
+    (
+        "Leerzeile im Zweig: Subshell bleibt Gruppe",
+        "DENY",
+        "case $1 in\n  a)\n\n    ( grep -oE x; true ) < a.json\n    ;;\nesac",
+    ),
+    (
+        "; am Zeilenende im Zweig: Subshell bleibt Gruppe",
+        "DENY",
+        "case $1 in\n  a) true;\n    ( grep -oE x; true ) < a.json\n    ;;\nesac",
+    ),
+    (
+        "&& vor Zeilenumbruch: Subshell bleibt Gruppe",
+        "DENY",
+        "case $1 in a) true &&\n ( grep -oE x; true ) < a.json;; esac",
+    ),
+    (
+        "Subshell nach & im Zweig",
+        "DENY",
+        """case $1 in a) sleep 1 & ( grep -oE x; true ) < a.json;; esac""",
+    ),
+    (
+        "(c)-Zweig nach ;&",
+        "DENY",
+        """case $1 in (a) true;& (c) { grep -oE x; } < a.json;; esac""",
+    ),
     (
         "Subshell im Zweig bleibt Gruppe",
         "DENY",

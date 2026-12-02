@@ -1124,7 +1124,28 @@ def _open_words(
     return pos
 
 
-def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
+def _arm_starts(unit: str, stmts: list[str]) -> frozenset[int]:
+    """Indexes of the statements that follow a `;;`, `;&` or `;;&` in unit.
+
+    STATEMENT_SPLIT cuts `;;` into an empty statement between two `;`, but a
+    blank line, a `;` at a line end or `&&` before a newline leave an empty
+    statement too, so the separators decide, not the emptiness alone.
+    """
+    seps = [m.group() for m in STATEMENT_SPLIT.finditer(unit)]
+    starts = set()
+    for i in range(1, len(stmts)):
+        if seps[i - 1] != ";":
+            continue
+        if stmts[i].lstrip()[:1] == "&":  # `;&`, and the `&` of `;;&`
+            starts.add(i)
+        elif i >= 2 and seps[i - 2] == ";" and not stmts[i - 1].strip():
+            starts.add(i)  # `;;`
+    return frozenset(starts)
+
+
+def _inherited_input(
+    stmts: list[str], fds: set[str], arm_starts: frozenset[int] = frozenset()
+) -> list[bool]:
     """Which statements read a structured file through a redirection outside their words.
 
     One pass over the statements with a stack of open compound commands:
@@ -1146,11 +1167,7 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     counts: dict[str, int] = {}
     patterns: set[int] = set()
     for i, stmt in enumerate(stmts):
-        if (
-            stack
-            and stack[-1][0] == "esac"
-            and (not stmt.strip() or stmt.lstrip()[:1] == "&")
-        ):
+        if i in arm_starts and stack and stack[-1][0] == "esac":
             # `;;` (also `;&`, `;;&`) ends an arm: a pattern comes next.
             patterns.add(len(stack))
         if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
@@ -1175,7 +1192,7 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
                 in_case = bool(stack) and stack[-1][0] == "esac"
                 if m.group() == "(":
                     # A `(` that opens a case pattern (`(v)`) is no group.
-                    if not (in_case and not depth):
+                    if not (in_case and not depth and len(stack) in patterns):
                         depth += 1
                 elif depth:
                     depth -= 1
@@ -1220,7 +1237,8 @@ def extracts_from_structured(cmd: str) -> bool:
     fds: set[str] = set()
     for unit in _executable_units(cmd):
         stmts = STATEMENT_SPLIT.split(unit)
-        for stmt, inherited in zip(stmts, _inherited_input(stmts, fds)):
+        arms = _arm_starts(unit, stmts)
+        for stmt, inherited in zip(stmts, _inherited_input(stmts, fds, arms)):
             if _statement_extracts(stmt, inherited):
                 return True
             if (
