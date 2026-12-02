@@ -1137,6 +1137,28 @@ VERDICT_CASES = [
         "durch",
         "{ n=$(git status | grep -c x); grep -oE x; } < notes.txt",
     ),
+    # CodeRabbit on #139: exec after a group opener, a reopened descriptor,
+    # a group opened after a pipe, and a substitution inside a group, which
+    # inherits the group's stdin.
+    ("{ exec 3<a.json; grep -o x <&3; }", "DENY", "{ exec 3<a.json; grep -o x <&3; }"),
+    (
+        "exec 3 erst .json, dann .txt",
+        "durch",
+        "exec 3<a.json; exec 3<notes.txt; grep -o x <&3",
+    ),
+    (
+        "exec 3 .json, exec 4 .txt, liest 3",
+        "DENY",
+        "exec 3<a.json; exec 4<notes.txt; grep -o x <&3",
+    ),
+    ("true | { grep -o x; } <a.json", "DENY", "true | { grep -o x; } <a.json"),
+    ("true | { grep -o x; } <notes.txt", "durch", "true | { grep -o x; } <notes.txt"),
+    (
+        '{ :; echo "$(grep -o x)"; } <a.json',
+        "DENY",
+        '{ :; echo "$(grep -o x)"; } <a.json',
+    ),
+    ('{ :; echo "grep -o x"; } <a.json', "durch", '{ :; echo "grep -o x"; } <a.json'),
 ]
 
 # (name, expected advisory?, command)
@@ -1414,6 +1436,13 @@ TIMED_CASES += [
         "100 KB } ohne { ueber Streueintraegen",
         "durch",
         "(" * (LONG // 4) + "; } < a.json" * (LONG // 16),
+    ),
+    ("100 KB exec printf mit Ziffern", "durch", "exec printf '%s' " + repeated("1")),
+    ("100 KB | { in einer Anweisung", "durch", "true" + repeated(" | { ")),
+    (
+        "100 KB $(cat) in einer Gruppe < a.json",
+        "durch",
+        "{ :; " + repeated('echo "$(cat)"; ') + "} < a.json",
     ),
     (
         "100 KB { { cat; } } in einer Anweisung",

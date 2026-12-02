@@ -973,8 +973,40 @@ GROUP_CLOSER = {
 GROUP_HEAD_ENDS = frozenset({"while", "until", "for", "select", "if", "case", "elif"})
 PARENS = re.compile(r"[()]")
 EXEC_WORD = re.compile(r"\s*exec\b")
-# `exec 3<a.json`, `exec {fd}<a.json`, `exec 3<>a.json`, `exec <a.json`.
-EXEC_INPUT = re.compile(r"(\d+|\{\w+\})?<>?(?![<&(])\s*([^\s<>;|&]+)")
+# `exec 3<a.json`, `exec {fd}<a.json`, `exec 3<>a.json`, `exec <a.json`: the
+# operator and its target. The descriptor in front is read backwards by
+# _track_exec(); an optional `(\d+)?` in front of `<` made the regex retry
+# every digit of a long digit run, which is quadratic.
+EXEC_INPUT = re.compile(r"<>?(?![<&(])\s*([^\s<>;|&]+)")
+DIGITS = frozenset("0123456789")
+
+
+def _track_exec(stmt: str, pos: int, fds: set[str]) -> None:
+    """Record which descriptors the `exec` at pos opens on a structured file.
+
+    Each input redirection replaces the descriptor's status: `exec 3<a.json`
+    adds 3, a later `exec 3<notes.txt` removes it again. The descriptor is
+    the digit run or `{name}` right before `<`, read backwards; each scan
+    stops at the previous redirection's text, so the work stays linear.
+    """
+    for m in EXEC_INPUT.finditer(stmt, pos):
+        lt = j = m.start()
+        while j > pos and stmt[j - 1] in DIGITS:
+            j -= 1
+        fd = stmt[j:lt]
+        if not fd and lt > pos and stmt[lt - 1] == "}":
+            j = lt - 1
+            while j > pos and (stmt[j - 1].isalnum() or stmt[j - 1] == "_"):
+                j -= 1
+            if j < lt - 1 and j > pos and stmt[j - 1] == "{":
+                fd = stmt[j : lt - 1]
+        fd = fd or "0"
+        if re.search(STRUCT, m.group(1), re.IGNORECASE):
+            fds.add(fd)
+        else:
+            fds.discard(fd)
+
+
 # `<&3`, `0<&3`, `<&3-`, `<&$fd`, `<&"${fd}"`.
 FD_READ = re.compile(r"<&\s*\"?\$?\{?(\w+)\}?")
 PIPE = re.compile(r"\|")
@@ -1078,31 +1110,36 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     for i, stmt in enumerate(stmts):
         if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
             direct[i] = True
-        if EXEC_WORD.match(stmt):
-            for m in EXEC_INPUT.finditer(stmt):
-                if re.search(STRUCT, m.group(2), re.IGNORECASE):
-                    fds.add((m.group(1) or "0").strip("{}"))
-            continue
         stdin = _stdin_sources(stmt, fds)
-        pos = 0
-        while (m := GROUP_TOKEN.match(stmt, pos)) is not None:
-            pos = m.end()
-            word = m.group(1) or m.group(2)
-            if word is None:
-                _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
-                continue
-            if word in GROUP_CLOSER:
-                _open_group(stack, counts, GROUP_CLOSER[word], i)
-            if word in GROUP_HEAD_ENDS:
-                break
+        # Each pipeline stage starts at a command position, where a group can
+        # open (`true | { grep -o x; } < a.json`); `|` inside quotes is no stage.
+        cuts = _unquoted_cuts(stmt, PIPE) or []
+        starts = [0] + [end for _, end in cuts]
+        ends = [start for start, _ in cuts] + [len(stmt)]
         depth = 0
-        for m in PARENS.finditer(stmt, pos):
-            if m.group() == "(":
-                depth += 1
-            elif depth:
-                depth -= 1
-            else:
-                _close_group(stack, counts, marks, i, ")", m.end(), stdin)
+        for stage, (start, end) in enumerate(zip(starts, ends)):
+            pos = start
+            while (m := GROUP_TOKEN.match(stmt, pos, end)) is not None:
+                pos = m.end()
+                word = m.group(1) or m.group(2)
+                if word is None:
+                    _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
+                    continue
+                if word in GROUP_CLOSER:
+                    _open_group(stack, counts, GROUP_CLOSER[word], i)
+                if word in GROUP_HEAD_ENDS:
+                    break
+            if stage == 0 and EXEC_WORD.match(stmt, pos):
+                # `exec` at the command position, also after `{ ` or `then `.
+                _track_exec(stmt, pos, fds)
+                break
+            for m in PARENS.finditer(stmt, pos, end):
+                if m.group() == "(":
+                    depth += 1
+                elif depth:
+                    depth -= 1
+                else:
+                    _close_group(stack, counts, marks, i, ")", m.end(), stdin)
         for _ in range(depth):
             _open_group(stack, counts, ")", i)
     open_groups = 0
@@ -1112,21 +1149,41 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     return direct
 
 
+def _statement_extracts(stmt: str, inherited: bool) -> bool:
+    """True when stmt reads structured data and extracts from it with a text tool."""
+    if ECHOES_TEXT.match(stmt) and not (inherited and _pipes(stmt)):
+        return False
+    if not (inherited or reads_structured(stmt)):
+        return False
+    if not _extracts(stmt):
+        return False
+    return not (_counts_or_tests(stmt) or is_cosmetic_locate(stmt))
+
+
 def extracts_from_structured(cmd: str) -> bool:
-    """True when one statement both reads structured data and extracts from it."""
+    """True when one statement both reads structured data and extracts from it.
+
+    A command substitution inherits the stdin of the statement it sits in, so
+    the bodies of an inherited statement's substitutions are judged as
+    inherited too (`{ :; echo "$(grep -o x)"; } < a.json`). Each body is also
+    judged once more as a unit of its own, without that context.
+    """
     fds: set[str] = set()
     for unit in _executable_units(cmd):
         stmts = STATEMENT_SPLIT.split(unit)
         for stmt, inherited in zip(stmts, _inherited_input(stmts, fds)):
-            if ECHOES_TEXT.match(stmt) and not (inherited and _pipes(stmt)):
-                continue
-            if not (inherited or reads_structured(stmt)):
-                continue
-            if not _extracts(stmt):
-                continue
-            if _counts_or_tests(stmt) or is_cosmetic_locate(stmt):
-                continue
-            return True
+            if _statement_extracts(stmt, inherited):
+                return True
+            if (
+                inherited
+                and any(mark in stmt for mark in SUBSTITUTION_MARKS)
+                and any(
+                    _statement_extracts(part, True)
+                    for body in _substitution_bodies(stmt)
+                    for part in STATEMENT_SPLIT.split(body)
+                )
+            ):
+                return True
     return False
 
 
