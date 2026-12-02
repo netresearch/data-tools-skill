@@ -1210,6 +1210,15 @@ VERDICT_CASES = [
         "durch",
         """{ grep -oE x; } & cat < a.json""",
     ),
+    # A quoted or escaped `&` is no break; an echo followed by `&` runs a
+    # second command (review of #142).
+    (
+        "& in Anfuehrungszeichen im Ziel",
+        "DENY",
+        """{ grep -oE x; } 2>"err&.log" < a.json""",
+    ),
+    ("maskiertes & im Ziel", "DENY", """{ grep -oE x; } 2>err\\&.log < a.json"""),
+    ("echo & Gruppe", "DENY", """echo hi & { grep -oE x; } < a.json"""),
     # `2>&1`, `&>` and `|&` are no background `&`.
     ("2>&1 vor < .json bleibt DENY", "DENY", """{ grep -oE x; } 2>&1 < a.json"""),
     ("&> vor < .json bleibt DENY", "DENY", """{ grep -oE x; } &> log.txt < a.json"""),

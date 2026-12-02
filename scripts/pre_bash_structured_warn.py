@@ -1025,7 +1025,12 @@ def _stdin_sources(stmt: str, fds: set[str]) -> tuple[list[int], list[int]]:
     statement, so each closer looks them up instead of rescanning the rest of
     the statement.
     """
-    pipes = [m.start() for m in COMMAND_BREAK.finditer(stmt)]
+    cuts = _unquoted_cuts(stmt, COMMAND_BREAK)
+    pipes = (
+        [m.start() for m in COMMAND_BREAK.finditer(stmt)]
+        if cuts is None
+        else [start for start, _ in cuts]
+    )
     sources = sorted(
         [
             m.start()
@@ -1045,8 +1050,8 @@ def _pipes(stmt: str) -> bool:
     tool after the pipe extracts from the file's lines. `{ echo "a | b"; }`
     pipes nothing and keeps the echo exemption.
     """
-    cuts = _unquoted_cuts(stmt, PIPE)
-    return "|" in stmt if cuts is None else bool(cuts)
+    cuts = _unquoted_cuts(stmt, COMMAND_BREAK)
+    return COMMAND_BREAK.search(stmt) is not None if cuts is None else bool(cuts)
 
 
 def _open_group(
