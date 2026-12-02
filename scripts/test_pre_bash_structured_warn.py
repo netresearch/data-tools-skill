@@ -998,6 +998,167 @@ VERDICT_CASES = [
         "DENY",
         """git commit -m "note" && grep -oE '"a": "[^"]+"' f.json""",
     ),
+    # A redirection on a compound command, or a descriptor opened with exec,
+    # feeds the commands inside it (#137). STATEMENT_SPLIT cuts the group at
+    # its `;`, so the grep and the file sat in different statements. The
+    # first two are the commands from the issue, copied as reported.
+    (
+        "{ grep -oE …; } < package.json",
+        "DENY",
+        """{ grep -oE '"version": "[^"]+"'; } < package.json""",
+    ),
+    (
+        "exec 3<package.json; grep -oE … <&3",
+        "DENY",
+        """exec 3<package.json; grep -oE '"version": "[^"]+"' <&3""",
+    ),
+    (
+        "( grep -oE …; ) < package.json",
+        "DENY",
+        """( grep -oE '"version": "[^"]+"'; ) < package.json""",
+    ),
+    (
+        "while read; do grep -oE <<< …; done < f.json",
+        "DENY",
+        """while read -r l; do grep -oE '"v": "[^"]+"' <<< "$l"; done < f.json""",
+    ),
+    ("if …; fi < a.yaml", "DENY", "if true; then grep -oE x; fi < a.yaml"),
+    ("( grep -oE x; cd d ) < a.json", "DENY", "( grep -oE x; cd d ) < a.json"),
+    ("until …; done < a.json", "DENY", "until false; do grep -oE x; done < a.json"),
+    ("for …; done < a.csv", "DENY", "for i in 1; do grep -oE x; done < a.csv"),
+    ("select …; done < a.json", "DENY", "select i in 1; do grep -oE x; done < a.json"),
+    (
+        "case …; esac < a.toml",
+        "DENY",
+        "case $x in a) grep -oE x;; esac < a.toml",
+    ),
+    (
+        "mehrzeilige Gruppe, } < f.json",
+        "DENY",
+        '{\n  grep -oE \'"v": "[^"]+"\'\n} < f.json',
+    ),
+    ('exec {fd}<a.json; <&"$fd"', "DENY", 'exec {fd}<a.json; grep -o x <&"$fd"'),
+    ("exec 3<a.json; { grep -o x; } <&3", "DENY", "exec 3<a.json; { grep -o x; } <&3"),
+    ("exec < a.json; grep -o x", "DENY", "exec < a.json; grep -o x"),
+    ("exec 3<a.json; v=$(grep -o x <&3)", "DENY", "exec 3<a.json; v=$(grep -o x <&3)"),
+    # Controls: a plain file, a count, a redirection on its own line, and
+    # statements outside the group or not reading the descriptor.
+    ("{ grep -oE x; } < notes.txt", "durch", "{ grep -oE x; } < notes.txt"),
+    ("exec 3<notes.txt; grep -o x <&3", "durch", "exec 3<notes.txt; grep -o x <&3"),
+    ("( grep -oE x; ) < notes.txt", "durch", "( grep -oE x; ) < notes.txt"),
+    ("{ grep -c x; } < a.json", "durch", "{ grep -c x; } < a.json"),
+    (
+        "} und < f.json auf getrennten Zeilen",
+        "durch",
+        '{\n  grep -oE \'"v": "[^"]+"\'\n}\n< f.json',
+    ),
+    (
+        "grep auf .txt vor der Gruppe",
+        "durch",
+        "grep -o x notes.txt; { cat; } < a.json",
+    ),
+    (
+        "exec 3<package.json, grep ohne <&3",
+        "durch",
+        "exec 3<package.json; grep -o x notes.txt",
+    ),
+    (
+        "} < a.json in Anfuehrungszeichen",
+        "durch",
+        "echo 'x; } < a.json'; grep -o x notes.txt",
+    ),
+    # The while-read idiom: inside a group that reads a structured file, an
+    # echo/printf statement that pipes into a text tool extracts from the
+    # file's lines, so the echo exemption does not apply to it (review of #139).
+    (
+        "while read; echo | grep -oE; done < package.json",
+        "DENY",
+        'while IFS= read -r l\ndo\n  echo "$l" | grep -oE \'"version": *"[^"]*"\'\ndone < package.json',
+    ),
+    (
+        "{ read; echo | grep -oE; } < package.json",
+        "DENY",
+        """{ read -r l; echo "$l" | grep -oE '"version": *"[^"]*"'; } < package.json""",
+    ),
+    (
+        "{ read; printf | grep -oE } < data.csv",
+        "DENY",
+        "{\n  read -r header\n  printf '%s\\n' \"$header\" | grep -oE '^[^,]+'\n} < data.csv",
+    ),
+    (
+        "while read; echo | sed -n s/\\1/p; done < package.json",
+        "DENY",
+        'while IFS= read -r l\ndo\n  echo "$l" | sed -n \'s/.*"version": *"\\([^"]*\\)".*/\\1/p\'\ndone < package.json',
+    ),
+    ('{ echo "a | b"; } < a.json', "durch", '{ echo "a | b"; } < a.json'),
+    # A stray `(` entry must not keep the group from closing (review of #139):
+    # _blank_grep_patterns() blanks a pattern glued to the `)` of a `$(…)`
+    # together with that `)`, and the paren count is quote-blind. A closer
+    # drops the strays above its own opener.
+    (
+        "while …; n=$(… | grep -c x); …; done < package.json",
+        "DENY",
+        """while read -r l; do n=$(echo "$l" | grep -c x); echo "$l" | grep -oE '"name": "[^"]*"'; done < package.json""",
+    ),
+    (
+        "{ n=$(git status | grep -c x); grep -oE …; } < package.json",
+        "DENY",
+        """{ n=$(git status | grep -c x); grep -oE '"version": "[^"]*"'; } < package.json""",
+    ),
+    # A `)` inside a `case` ends a pattern, not the subshell (third review
+    # of #139).
+    (
+        "case in Subshell mit < .json",
+        "DENY",
+        """( case x in x) grep -oE '"version": "[^"]+"';; esac ) < package.json""",
+    ),
+    (
+        "while/case in Subshell mit < .json",
+        "DENY",
+        """( while read -r l; do case $l in *version*) echo "$l" | grep -oE '"version": "[^"]+"';; esac; done ) < package.json""",
+    ),
+    (
+        "case mit .json-Zweig bleibt erlaubt",
+        "durch",
+        """case "$f" in *.json) ( jq . ) < "$f";; *) grep -oE 'v' "$f";; esac""",
+    ),
+    (
+        "{ v=$(head -20 | grep -oE …); echo; } < package.json",
+        "DENY",
+        """{ v=$(head -20 | grep -oE '"version": "[^"]*"'); echo "$v"; } < package.json""",
+    ),
+    (
+        '{ x=$(echo "("); grep -oE …; } < package.json',
+        "DENY",
+        """{ x=$(echo "("); grep -oE '"version": "[^"]*"'; } < package.json""",
+    ),
+    (
+        "{ n=$(… | grep -c x); grep -oE x; } < notes.txt",
+        "durch",
+        "{ n=$(git status | grep -c x); grep -oE x; } < notes.txt",
+    ),
+    # CodeRabbit on #139: exec after a group opener, a reopened descriptor,
+    # a group opened after a pipe, and a substitution inside a group, which
+    # inherits the group's stdin.
+    ("{ exec 3<a.json; grep -o x <&3; }", "DENY", "{ exec 3<a.json; grep -o x <&3; }"),
+    (
+        "exec 3 erst .json, dann .txt",
+        "durch",
+        "exec 3<a.json; exec 3<notes.txt; grep -o x <&3",
+    ),
+    (
+        "exec 3 .json, exec 4 .txt, liest 3",
+        "DENY",
+        "exec 3<a.json; exec 4<notes.txt; grep -o x <&3",
+    ),
+    ("true | { grep -o x; } <a.json", "DENY", "true | { grep -o x; } <a.json"),
+    ("true | { grep -o x; } <notes.txt", "durch", "true | { grep -o x; } <notes.txt"),
+    (
+        '{ :; echo "$(grep -o x)"; } <a.json',
+        "DENY",
+        '{ :; echo "$(grep -o x)"; } <a.json',
+    ),
+    ('{ :; echo "grep -o x"; } <a.json', "durch", '{ :; echo "grep -o x"; } <a.json'),
 ]
 
 # (name, expected advisory?, command)
@@ -1239,6 +1400,54 @@ TIMED_CASES += [
         "100 KB jq >, dann yq -i",
         "DENY",
         repeated("jq > ") + "\nyq -i '.a = 1' c.yaml",
+    ),
+    # Compound commands and exec descriptors (#137): one pass over the
+    # statements, however many groups there are and however deep they nest.
+    (
+        "100 KB { cat; } < a.json, dann Extraktion",
+        "DENY",
+        repeated("{ cat; } < a.json; ") + "\n{ grep -oE x; } < b.json",
+    ),
+    (
+        "100 KB verschachtelte Gruppen mit < a.json",
+        "durch",
+        "{ " * (LONG // 20) + "cat" + "; } < a.json" * (LONG // 20),
+    ),
+    (
+        "100 KB verschachtelte Subshells mit < a.json",
+        "durch",
+        "( " * (LONG // 20) + "cat" + " ) < a.json" * (LONG // 20),
+    ),
+    ("100 KB exec 3<a.json", "durch", repeated("exec 3<a.json; ")),
+    # Many closers in one statement: each looks for its redirection only up
+    # to the next `|`, through positions collected once per statement.
+    (
+        "100 KB verschachtelte Subshells mit < a.txt",
+        "durch",
+        "( " * (LONG // 20) + "cat" + " ) < a.txt" * (LONG // 20),
+    ),
+    ("100 KB (((cat)))", "durch", "(" * (LONG // 2) + "cat" + ")" * (LONG // 2)),
+    (
+        "100 KB Streueintraege vor } < a.json",
+        "durch",
+        "{ " + "(" * (LONG // 2) + "; } < a.json",
+    ),
+    (
+        "100 KB } ohne { ueber Streueintraegen",
+        "durch",
+        "(" * (LONG // 4) + "; } < a.json" * (LONG // 16),
+    ),
+    ("100 KB exec printf mit Ziffern", "durch", "exec printf '%s' " + repeated("1")),
+    ("100 KB | { in einer Anweisung", "durch", "true" + repeated(" | { ")),
+    (
+        "100 KB $(cat) in einer Gruppe < a.json",
+        "durch",
+        "{ :; " + repeated('echo "$(cat)"; ') + "} < a.json",
+    ),
+    (
+        "100 KB { { cat; } } in einer Anweisung",
+        "durch",
+        "{ " * (LONG // 4) + "cat; " + "} " * (LONG // 4),
     ),
 ]
 

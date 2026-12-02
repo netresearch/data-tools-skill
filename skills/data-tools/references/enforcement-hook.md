@@ -31,7 +31,15 @@ The check reads the **whole statement**, so one structured file anywhere in an
 argument list decides it. `grep -oE 'deptrac[a-z]*' Makefile composer.json` and
 `grep deptrac Makefile composer.json | cut -d: -f2` are denied, although the
 same commands on `Makefile` alone pass silently; the plain file does not rescue
-the call. Split it: the line tool on the plain file, `jq`/`yq` on the
+the call. A redirection that feeds the text tool from outside its own words
+counts as well: on a group, subshell, loop or `if` around it
+(`{ grep -oE …; } < package.json`, `while read l; do …; done < f.json`), or
+through a descriptor opened with `exec 3<package.json` and read with `<&3`.
+A command substitution inside such a group reads the group's input too
+(`{ :; echo "$(grep -o x)"; } < package.json`).
+Every statement inside such a group counts, so
+`while read -r f; do grep -o x "$f"; done < list.csv` is denied although the
+grep reads the files named in the list; give the loop a plain-text list. Split it: the line tool on the plain file, `jq`/`yq` on the
 structured one, as two statements or two calls. Two statements in one call pass
 the deny check but can still draw the one-time warning, which reads the whole
 call. Two kinds of file name do not count: an excluded directory or whole
