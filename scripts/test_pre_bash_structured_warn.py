@@ -1184,6 +1184,18 @@ VERDICT_CASES = [
         "DENY",
         """case $1 in (a) true;& (c) { grep -oE x; } < a.json;; esac""",
     ),
+    # A pattern spelled like a keyword ends the pattern too (CodeRabbit on
+    # #140).
+    (
+        "Subshell nach do)-Muster",
+        "DENY",
+        """case do in a) true;; do) ( grep -oE y; true ) < a.json;; esac""",
+    ),
+    (
+        "Gruppe nach done)-Muster",
+        "DENY",
+        """case $1 in done) { grep -oE x; } < a.json;; esac""",
+    ),
     (
         "Subshell im Zweig bleibt Gruppe",
         "DENY",

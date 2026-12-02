@@ -1113,6 +1113,11 @@ def _open_words(
         pos = m.end()
         word = m.group(1) or m.group(2)
         if word is None:
+            if m.group(3) == ")" and stack and stack[-1][0] == "esac":
+                # A pattern spelled like a keyword (`do)`, `done)`) ends
+                # here: the arm's command follows, no pattern is expected.
+                patterns.discard(len(stack))
+                continue
             _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
             continue
         if word in GROUP_CLOSER:
