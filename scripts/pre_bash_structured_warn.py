@@ -1096,14 +1096,20 @@ def _open_words(
     marks: list[int],
     i: int,
     stdin: tuple[list[int], list[int]],
+    patterns: set[int],
 ) -> int:
     """Open and close the compound commands that start at stmt[pos:end].
 
     Reads the words at a command position (`{`, `(`, `while`, `done`, …) up
     to the first other word, or past a word whose condition or word list
     follows (GROUP_HEAD_ENDS). Returns the offset after the last word read.
+    patterns holds the stack depths whose `case` expects a pattern next
+    (after `in` and after `;;`): a `(` there opens the pattern (`(v)`), not a
+    subshell, and is left to the parenthesis scan.
     """
     while (m := GROUP_TOKEN.match(stmt, pos, end)) is not None:
+        if m.group(1) and stack and stack[-1][0] == "esac" and len(stack) in patterns:
+            return m.start(1)
         pos = m.end()
         word = m.group(1) or m.group(2)
         if word is None:
@@ -1111,6 +1117,8 @@ def _open_words(
             continue
         if word in GROUP_CLOSER:
             _open_group(stack, counts, GROUP_CLOSER[word], i)
+            if word == "case":
+                patterns.add(len(stack))
         if word in GROUP_HEAD_ENDS:
             break
     return pos
@@ -1136,7 +1144,15 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     direct = [False] * len(stmts)
     stack: list[tuple[str, int]] = []
     counts: dict[str, int] = {}
+    patterns: set[int] = set()
     for i, stmt in enumerate(stmts):
+        if (
+            stack
+            and stack[-1][0] == "esac"
+            and (not stmt.strip() or stmt.lstrip()[:1] == "&")
+        ):
+            # `;;` (also `;&`, `;;&`) ends an arm: a pattern comes next.
+            patterns.add(len(stack))
         if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
             direct[i] = True
         stdin = _stdin_sources(stmt, fds)
@@ -1147,7 +1163,9 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
         ends = [start for start, _ in cuts] + [len(stmt)]
         depth = 0
         for stage, (start, end) in enumerate(zip(starts, ends)):
-            pos = _open_words(stmt, start, end, stack, counts, marks, i, stdin)
+            pos = _open_words(
+                stmt, start, end, stack, counts, marks, i, stdin, patterns
+            )
             if stage == 0 and EXEC_WORD.match(stmt, pos):
                 # `exec` at the command position, also after `{ ` or `then `.
                 _track_exec(stmt, pos, fds)
@@ -1167,8 +1185,9 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
                         # The `)` ended a case pattern: the arm's command
                         # starts here and can open a group
                         # (`v) { grep -o x; } < a.json;;`).
+                        patterns.discard(len(stack))
                         pos = _open_words(
-                            stmt, pos, end, stack, counts, marks, i, stdin
+                            stmt, pos, end, stack, counts, marks, i, stdin, patterns
                         )
         for _ in range(depth):
             _open_group(stack, counts, ")", i)

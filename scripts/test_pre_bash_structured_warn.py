@@ -1137,7 +1137,29 @@ VERDICT_CASES = [
     (
         "Subshell hinter case-Muster",
         "DENY",
-        """case x in *) ( grep -oE y ) < a.json ;; esac""",
+        """case x in *) ( grep -oE y; true ) < a.json ;; esac""",
+    ),
+    # A `(pattern)` that starts a statement (an arm after `;;`, or every arm
+    # of a multi-line case) is a pattern, not a subshell (review of #140).
+    (
+        "(b)-Zweig nach ;;",
+        "DENY",
+        """case $1 in (a) true;; (b) { grep -oE x; } < a.json;; esac""",
+    ),
+    (
+        "(b)-Zweig ueber mehrere Zeilen",
+        "DENY",
+        'case $1 in\n  (a) true;;\n  (b) while read l; do echo "$l" | grep -o x; done < a.json;;\nesac',
+    ),
+    (
+        "(v)-Zweig auf eigener Zeile",
+        "DENY",
+        "case $1 in\n (v) { grep -oE x; } < a.json;;\nesac",
+    ),
+    (
+        "Subshell im Zweig bleibt Gruppe",
+        "DENY",
+        """case $1 in a) true; ( grep -oE x; true ) < a.json;; esac""",
     ),
     (
         "Gruppe hinter case-Muster auf .txt",
