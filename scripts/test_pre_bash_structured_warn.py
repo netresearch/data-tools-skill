@@ -1105,6 +1105,23 @@ VERDICT_CASES = [
         "DENY",
         """{ n=$(git status | grep -c x); grep -oE '"version": "[^"]*"'; } < package.json""",
     ),
+    # A `)` inside a `case` ends a pattern, not the subshell (third review
+    # of #139).
+    (
+        "case in Subshell mit < .json",
+        "DENY",
+        """( case x in x) grep -oE '"version": "[^"]+"';; esac ) < package.json""",
+    ),
+    (
+        "while/case in Subshell mit < .json",
+        "DENY",
+        """( while read -r l; do case $l in *version*) echo "$l" | grep -oE '"version": "[^"]+"';; esac; done ) < package.json""",
+    ),
+    (
+        "case mit .json-Zweig bleibt erlaubt",
+        "durch",
+        """case "$f" in *.json) ( jq . ) < "$f";; *) grep -oE 'v' "$f";; esac""",
+    ),
     (
         "{ v=$(head -20 | grep -oE …); echo; } < package.json",
         "DENY",

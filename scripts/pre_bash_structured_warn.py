@@ -1035,11 +1035,13 @@ def _close_group(
     such as the `(` of a `$(` whose `)` _blank_grep_patterns() blanked
     together with a pattern glued to it (`n=$(… | grep -c x)`). A closer
     with no matching entry open is ignored. Each entry is popped once, so
-    the pass stays linear. When the closer at statement i carries a structured stdin redirection
-    between offset at and the next `|` (stdin from _stdin_sources()),
-    statements from the opener up to i are marked.
+    the pass stays linear. A `)` while a `case` is the innermost open
+    command ends a case pattern, not a group. When the closer at statement i
+    carries a structured stdin redirection between offset at and the next
+    `|` (stdin from _stdin_sources()), statements from the opener up to i are
+    marked.
     """
-    if not counts.get(word):
+    if not counts.get(word) or (word == ")" and stack and stack[-1][0] == "esac"):
         return
     while stack[-1][0] != word:
         counts[stack.pop()[0]] -= 1
