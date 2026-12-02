@@ -1067,6 +1067,30 @@ VERDICT_CASES = [
         "durch",
         "echo 'x; } < a.json'; grep -o x notes.txt",
     ),
+    # The while-read idiom: inside a group that reads a structured file, an
+    # echo/printf statement that pipes into a text tool extracts from the
+    # file's lines, so the echo exemption does not apply to it (review of #139).
+    (
+        "while read; echo | grep -oE; done < package.json",
+        "DENY",
+        'while IFS= read -r l\ndo\n  echo "$l" | grep -oE \'"version": *"[^"]*"\'\ndone < package.json',
+    ),
+    (
+        "{ read; echo | grep -oE; } < package.json",
+        "DENY",
+        """{ read -r l; echo "$l" | grep -oE '"version": *"[^"]*"'; } < package.json""",
+    ),
+    (
+        "{ read; printf | grep -oE } < data.csv",
+        "DENY",
+        "{\n  read -r header\n  printf '%s\\n' \"$header\" | grep -oE '^[^,]+'\n} < data.csv",
+    ),
+    (
+        "while read; echo | sed -n s/\\1/p; done < package.json",
+        "DENY",
+        'while IFS= read -r l\ndo\n  echo "$l" | sed -n \'s/.*"version": *"\\([^"]*\\)".*/\\1/p\'\ndone < package.json',
+    ),
+    ('{ echo "a | b"; } < a.json', "durch", '{ echo "a | b"; } < a.json'),
 ]
 
 # (name, expected advisory?, command)

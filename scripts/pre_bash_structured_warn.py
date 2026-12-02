@@ -1000,6 +1000,18 @@ def _stdin_sources(stmt: str, fds: set[str]) -> tuple[list[int], list[int]]:
     return pipes, sources
 
 
+def _pipes(stmt: str) -> bool:
+    """True when stmt has a `|` outside quotes (any `|` when a quote stays open).
+
+    An `echo`/`printf` statement inside a group that reads a structured file
+    is the body of the while-read idiom (`echo "$l" | grep -oE …`): the text
+    tool after the pipe extracts from the file's lines. `{ echo "a | b"; }`
+    pipes nothing and keeps the echo exemption.
+    """
+    cuts = _unquoted_cuts(stmt, PIPE)
+    return "|" in stmt if cuts is None else bool(cuts)
+
+
 def _close_group(
     stack: list[tuple[str, int]],
     marks: list[int],
@@ -1085,7 +1097,7 @@ def extracts_from_structured(cmd: str) -> bool:
     for unit in _executable_units(cmd):
         stmts = STATEMENT_SPLIT.split(unit)
         for stmt, inherited in zip(stmts, _inherited_input(stmts, fds)):
-            if ECHOES_TEXT.match(stmt):
+            if ECHOES_TEXT.match(stmt) and not (inherited and _pipes(stmt)):
                 continue
             if not (inherited or reads_structured(stmt)):
                 continue
