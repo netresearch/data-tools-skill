@@ -1196,6 +1196,37 @@ VERDICT_CASES = [
         "DENY",
         """case $1 in done) { grep -oE x; } < a.json;; esac""",
     ),
+    # After a background `&` the next word is at a command position (#141).
+    ("Gruppe nach &", "DENY", """true & { grep -oE x; } < a.json"""),
+    (
+        "while nach &",
+        "DENY",
+        """sleep 1 & while read -r l; do echo "$l" | grep -oE x; done < a.json""",
+    ),
+    ("Gruppe nach & auf .txt", "durch", """true & { grep -oE x; } < notes.txt"""),
+    # The `&` also ends the closer's reach: the redirection belongs to cat.
+    (
+        "Umleitung hinter & gehoert zu cat",
+        "durch",
+        """{ grep -oE x; } & cat < a.json""",
+    ),
+    # A quoted or escaped `&` is no break; an echo followed by `&` runs a
+    # second command (review of #142).
+    (
+        "& in Anfuehrungszeichen im Ziel",
+        "DENY",
+        """{ grep -oE x; } 2>"err&.log" < a.json""",
+    ),
+    ("maskiertes & im Ziel", "DENY", """{ grep -oE x; } 2>err\\&.log < a.json"""),
+    ("echo & Gruppe", "DENY", """echo hi & { grep -oE x; } < a.json"""),
+    # `2>&1`, `&>` and `|&` are no background `&`.
+    ("2>&1 vor < .json bleibt DENY", "DENY", """{ grep -oE x; } 2>&1 < a.json"""),
+    ("&> vor < .json bleibt DENY", "DENY", """{ grep -oE x; } &> log.txt < a.json"""),
+    (
+        "|& nach < .json bleibt DENY",
+        "DENY",
+        """{ grep -oE x; } < a.json |& tee log.txt""",
+    ),
     (
         "Subshell im Zweig bleibt Gruppe",
         "DENY",
