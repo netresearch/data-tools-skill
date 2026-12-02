@@ -1117,6 +1117,38 @@ VERDICT_CASES = [
         "DENY",
         """( while read -r l; do case $l in *version*) echo "$l" | grep -oE '"version": "[^"]+"';; esac; done ) < package.json""",
     ),
+    # A group or loop that opens after a case pattern on the same line
+    # (known limit of #139, closed here).
+    (
+        "Gruppe hinter case-Muster",
+        "DENY",
+        """case $1 in v) { grep -oE x; } < a.json;; esac""",
+    ),
+    (
+        "Gruppe hinter (v)-Muster",
+        "DENY",
+        """case $x in (v) { grep -oE x; } < a.json;; esac""",
+    ),
+    (
+        "while hinter case-Muster",
+        "DENY",
+        """case $1 in v) while read l; do echo "$l" | grep -o x; done < a.json;; esac""",
+    ),
+    (
+        "Subshell hinter case-Muster",
+        "DENY",
+        """case x in *) ( grep -oE y ) < a.json ;; esac""",
+    ),
+    (
+        "Gruppe hinter case-Muster auf .txt",
+        "durch",
+        """case $1 in v) { grep -oE x; } < notes.txt;; esac""",
+    ),
+    (
+        "case mit $(…) im Wort bleibt erlaubt",
+        "durch",
+        """case $(uname) in Linux) grep -oE x notes.txt;; esac""",
+    ),
     (
         "case mit .json-Zweig bleibt erlaubt",
         "durch",
@@ -1431,6 +1463,12 @@ TIMED_CASES += [
         "100 KB Streueintraege vor } < a.json",
         "durch",
         "{ " + "(" * (LONG // 2) + "; } < a.json",
+    ),
+    # Every case-pattern `)` re-reads the arm's command position once.
+    (
+        "100 KB case-Muster in Folge",
+        "durch",
+        "case x in " + repeated("v) { ") + " grep -oE x notes.txt",
     ),
     (
         "100 KB } ohne { ueber Streueintraegen",

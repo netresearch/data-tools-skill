@@ -1087,6 +1087,35 @@ def _close_group(
         marks[i] -= 1
 
 
+def _open_words(
+    stmt: str,
+    pos: int,
+    end: int,
+    stack: list[tuple[str, int]],
+    counts: dict[str, int],
+    marks: list[int],
+    i: int,
+    stdin: tuple[list[int], list[int]],
+) -> int:
+    """Open and close the compound commands that start at stmt[pos:end].
+
+    Reads the words at a command position (`{`, `(`, `while`, `done`, …) up
+    to the first other word, or past a word whose condition or word list
+    follows (GROUP_HEAD_ENDS). Returns the offset after the last word read.
+    """
+    while (m := GROUP_TOKEN.match(stmt, pos, end)) is not None:
+        pos = m.end()
+        word = m.group(1) or m.group(2)
+        if word is None:
+            _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
+            continue
+        if word in GROUP_CLOSER:
+            _open_group(stack, counts, GROUP_CLOSER[word], i)
+        if word in GROUP_HEAD_ENDS:
+            break
+    return pos
+
+
 def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     """Which statements read a structured file through a redirection outside their words.
 
@@ -1118,28 +1147,29 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
         ends = [start for start, _ in cuts] + [len(stmt)]
         depth = 0
         for stage, (start, end) in enumerate(zip(starts, ends)):
-            pos = start
-            while (m := GROUP_TOKEN.match(stmt, pos, end)) is not None:
-                pos = m.end()
-                word = m.group(1) or m.group(2)
-                if word is None:
-                    _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
-                    continue
-                if word in GROUP_CLOSER:
-                    _open_group(stack, counts, GROUP_CLOSER[word], i)
-                if word in GROUP_HEAD_ENDS:
-                    break
+            pos = _open_words(stmt, start, end, stack, counts, marks, i, stdin)
             if stage == 0 and EXEC_WORD.match(stmt, pos):
                 # `exec` at the command position, also after `{ ` or `then `.
                 _track_exec(stmt, pos, fds)
                 break
-            for m in PARENS.finditer(stmt, pos, end):
+            while (m := PARENS.search(stmt, pos, end)) is not None:
+                pos = m.end()
+                in_case = bool(stack) and stack[-1][0] == "esac"
                 if m.group() == "(":
-                    depth += 1
+                    # A `(` that opens a case pattern (`(v)`) is no group.
+                    if not (in_case and not depth):
+                        depth += 1
                 elif depth:
                     depth -= 1
                 else:
-                    _close_group(stack, counts, marks, i, ")", m.end(), stdin)
+                    _close_group(stack, counts, marks, i, ")", pos, stdin)
+                    if in_case:
+                        # The `)` ended a case pattern: the arm's command
+                        # starts here and can open a group
+                        # (`v) { grep -o x; } < a.json;;`).
+                        pos = _open_words(
+                            stmt, pos, end, stack, counts, marks, i, stdin
+                        )
         for _ in range(depth):
             _open_group(stack, counts, ")", i)
     open_groups = 0
