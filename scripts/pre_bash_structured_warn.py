@@ -1087,7 +1087,70 @@ def _close_group(
         marks[i] -= 1
 
 
-def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
+def _open_words(
+    stmt: str,
+    pos: int,
+    end: int,
+    stack: list[tuple[str, int]],
+    counts: dict[str, int],
+    marks: list[int],
+    i: int,
+    stdin: tuple[list[int], list[int]],
+    patterns: set[int],
+) -> int:
+    """Open and close the compound commands that start at stmt[pos:end].
+
+    Reads the words at a command position (`{`, `(`, `while`, `done`, …) up
+    to the first other word, or past a word whose condition or word list
+    follows (GROUP_HEAD_ENDS). Returns the offset after the last word read.
+    patterns holds the stack depths whose `case` expects a pattern next
+    (after `in` and after `;;`): a `(` there opens the pattern (`(v)`), not a
+    subshell, and is left to the parenthesis scan.
+    """
+    while (m := GROUP_TOKEN.match(stmt, pos, end)) is not None:
+        if m.group(1) and stack and stack[-1][0] == "esac" and len(stack) in patterns:
+            return m.start(1)
+        pos = m.end()
+        word = m.group(1) or m.group(2)
+        if word is None:
+            if m.group(3) == ")" and stack and stack[-1][0] == "esac":
+                # A pattern spelled like a keyword (`do)`, `done)`) ends
+                # here: the arm's command follows, no pattern is expected.
+                patterns.discard(len(stack))
+                continue
+            _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
+            continue
+        if word in GROUP_CLOSER:
+            _open_group(stack, counts, GROUP_CLOSER[word], i)
+            if word == "case":
+                patterns.add(len(stack))
+        if word in GROUP_HEAD_ENDS:
+            break
+    return pos
+
+
+def _arm_starts(unit: str, stmts: list[str]) -> frozenset[int]:
+    """Indexes of the statements that follow a `;;`, `;&` or `;;&` in unit.
+
+    STATEMENT_SPLIT cuts `;;` into an empty statement between two `;`, but a
+    blank line, a `;` at a line end or `&&` before a newline leave an empty
+    statement too, so the separators decide, not the emptiness alone.
+    """
+    seps = [m.group() for m in STATEMENT_SPLIT.finditer(unit)]
+    starts = set()
+    for i in range(1, len(stmts)):
+        if seps[i - 1] != ";":
+            continue
+        if stmts[i].lstrip()[:1] == "&":  # `;&`, and the `&` of `;;&`
+            starts.add(i)
+        elif i >= 2 and seps[i - 2] == ";" and not stmts[i - 1].strip():
+            starts.add(i)  # `;;`
+    return frozenset(starts)
+
+
+def _inherited_input(
+    stmts: list[str], fds: set[str], arm_starts: frozenset[int] = frozenset()
+) -> list[bool]:
     """Which statements read a structured file through a redirection outside their words.
 
     One pass over the statements with a stack of open compound commands:
@@ -1107,7 +1170,11 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     direct = [False] * len(stmts)
     stack: list[tuple[str, int]] = []
     counts: dict[str, int] = {}
+    patterns: set[int] = set()
     for i, stmt in enumerate(stmts):
+        if i in arm_starts and stack and stack[-1][0] == "esac":
+            # `;;` (also `;&`, `;;&`) ends an arm: a pattern comes next.
+            patterns.add(len(stack))
         if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
             direct[i] = True
         stdin = _stdin_sources(stmt, fds)
@@ -1118,28 +1185,32 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
         ends = [start for start, _ in cuts] + [len(stmt)]
         depth = 0
         for stage, (start, end) in enumerate(zip(starts, ends)):
-            pos = start
-            while (m := GROUP_TOKEN.match(stmt, pos, end)) is not None:
-                pos = m.end()
-                word = m.group(1) or m.group(2)
-                if word is None:
-                    _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
-                    continue
-                if word in GROUP_CLOSER:
-                    _open_group(stack, counts, GROUP_CLOSER[word], i)
-                if word in GROUP_HEAD_ENDS:
-                    break
+            pos = _open_words(
+                stmt, start, end, stack, counts, marks, i, stdin, patterns
+            )
             if stage == 0 and EXEC_WORD.match(stmt, pos):
                 # `exec` at the command position, also after `{ ` or `then `.
                 _track_exec(stmt, pos, fds)
                 break
-            for m in PARENS.finditer(stmt, pos, end):
+            while (m := PARENS.search(stmt, pos, end)) is not None:
+                pos = m.end()
+                in_case = bool(stack) and stack[-1][0] == "esac"
                 if m.group() == "(":
-                    depth += 1
+                    # A `(` that opens a case pattern (`(v)`) is no group.
+                    if not (in_case and not depth and len(stack) in patterns):
+                        depth += 1
                 elif depth:
                     depth -= 1
                 else:
-                    _close_group(stack, counts, marks, i, ")", m.end(), stdin)
+                    _close_group(stack, counts, marks, i, ")", pos, stdin)
+                    if in_case:
+                        # The `)` ended a case pattern: the arm's command
+                        # starts here and can open a group
+                        # (`v) { grep -o x; } < a.json;;`).
+                        patterns.discard(len(stack))
+                        pos = _open_words(
+                            stmt, pos, end, stack, counts, marks, i, stdin, patterns
+                        )
         for _ in range(depth):
             _open_group(stack, counts, ")", i)
     open_groups = 0
@@ -1171,7 +1242,8 @@ def extracts_from_structured(cmd: str) -> bool:
     fds: set[str] = set()
     for unit in _executable_units(cmd):
         stmts = STATEMENT_SPLIT.split(unit)
-        for stmt, inherited in zip(stmts, _inherited_input(stmts, fds)):
+        arms = _arm_starts(unit, stmts)
+        for stmt, inherited in zip(stmts, _inherited_input(stmts, fds, arms)):
             if _statement_extracts(stmt, inherited):
                 return True
             if (
