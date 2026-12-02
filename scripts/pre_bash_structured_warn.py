@@ -1012,23 +1012,39 @@ def _pipes(stmt: str) -> bool:
     return "|" in stmt if cuts is None else bool(cuts)
 
 
+def _open_group(
+    stack: list[tuple[str, int]], counts: dict[str, int], word: str, i: int
+) -> None:
+    """Push an open compound command closed by word, opened at statement i."""
+    stack.append((word, i))
+    counts[word] = counts.get(word, 0) + 1
+
+
 def _close_group(
     stack: list[tuple[str, int]],
+    counts: dict[str, int],
     marks: list[int],
     i: int,
     word: str,
     at: int,
     stdin: tuple[list[int], list[int]],
 ) -> None:
-    """Close the innermost open compound command if word is its closing word.
+    """Close the innermost open compound command that word closes.
 
-    When the closer at statement i carries a structured stdin redirection
+    Entries above it that word does not close are dropped: they are strays,
+    such as the `(` of a `$(` whose `)` _blank_grep_patterns() blanked
+    together with a pattern glued to it (`n=$(… | grep -c x)`). A closer
+    with no matching entry open is ignored. Each entry is popped once, so
+    the pass stays linear. When the closer at statement i carries a structured stdin redirection
     between offset at and the next `|` (stdin from _stdin_sources()),
     statements from the opener up to i are marked.
     """
-    if not stack or stack[-1][0] != word:
+    if not counts.get(word):
         return
+    while stack[-1][0] != word:
+        counts[stack.pop()[0]] -= 1
     opened = stack.pop()[1]
+    counts[word] -= 1
     pipes, sources = stdin
     p = bisect.bisect_left(pipes, at)
     s = bisect.bisect_left(sources, at)
@@ -1044,7 +1060,8 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     `{`, `(`, a loop, `if` and `case` open one where a statement starts with
     them, and the matching closing word closes it; a `(` or `)` later in a
     statement counts too, outside the parentheses the statement balances
-    itself. A closer that does not match the innermost open command is
+    itself. A closer closes the innermost open command of its kind and drops
+    the entries above it (_close_group()); a closer with none open is
     ignored, because the split is quote-blind. When a closer carries a
     structured stdin redirection, every statement from its opener up to it
     is marked, through a difference array so nesting stays linear. fds
@@ -1055,6 +1072,7 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
     marks = [0] * (len(stmts) + 1)
     direct = [False] * len(stmts)
     stack: list[tuple[str, int]] = []
+    counts: dict[str, int] = {}
     for i, stmt in enumerate(stmts):
         if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
             direct[i] = True
@@ -1069,10 +1087,10 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
             pos = m.end()
             word = m.group(1) or m.group(2)
             if word is None:
-                _close_group(stack, marks, i, m.group(3), pos, stdin)
+                _close_group(stack, counts, marks, i, m.group(3), pos, stdin)
                 continue
             if word in GROUP_CLOSER:
-                stack.append((GROUP_CLOSER[word], i))
+                _open_group(stack, counts, GROUP_CLOSER[word], i)
             if word in GROUP_HEAD_ENDS:
                 break
         depth = 0
@@ -1082,8 +1100,9 @@ def _inherited_input(stmts: list[str], fds: set[str]) -> list[bool]:
             elif depth:
                 depth -= 1
             else:
-                _close_group(stack, marks, i, ")", m.end(), stdin)
-        stack.extend([(")", i)] * depth)
+                _close_group(stack, counts, marks, i, ")", m.end(), stdin)
+        for _ in range(depth):
+            _open_group(stack, counts, ")", i)
     open_groups = 0
     for i in range(len(stmts)):
         open_groups += marks[i]

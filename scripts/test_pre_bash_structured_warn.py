@@ -1091,6 +1091,35 @@ VERDICT_CASES = [
         'while IFS= read -r l\ndo\n  echo "$l" | sed -n \'s/.*"version": *"\\([^"]*\\)".*/\\1/p\'\ndone < package.json',
     ),
     ('{ echo "a | b"; } < a.json', "durch", '{ echo "a | b"; } < a.json'),
+    # A stray `(` entry must not keep the group from closing (review of #139):
+    # _blank_grep_patterns() blanks a pattern glued to the `)` of a `$(…)`
+    # together with that `)`, and the paren count is quote-blind. A closer
+    # drops the strays above its own opener.
+    (
+        "while …; n=$(… | grep -c x); …; done < package.json",
+        "DENY",
+        """while read -r l; do n=$(echo "$l" | grep -c x); echo "$l" | grep -oE '"name": "[^"]*"'; done < package.json""",
+    ),
+    (
+        "{ n=$(git status | grep -c x); grep -oE …; } < package.json",
+        "DENY",
+        """{ n=$(git status | grep -c x); grep -oE '"version": "[^"]*"'; } < package.json""",
+    ),
+    (
+        "{ v=$(head -20 | grep -oE …); echo; } < package.json",
+        "DENY",
+        """{ v=$(head -20 | grep -oE '"version": "[^"]*"'); echo "$v"; } < package.json""",
+    ),
+    (
+        '{ x=$(echo "("); grep -oE …; } < package.json',
+        "DENY",
+        """{ x=$(echo "("); grep -oE '"version": "[^"]*"'; } < package.json""",
+    ),
+    (
+        "{ n=$(… | grep -c x); grep -oE x; } < notes.txt",
+        "durch",
+        "{ n=$(git status | grep -c x); grep -oE x; } < notes.txt",
+    ),
 ]
 
 # (name, expected advisory?, command)
@@ -1359,6 +1388,16 @@ TIMED_CASES += [
         "( " * (LONG // 20) + "cat" + " ) < a.txt" * (LONG // 20),
     ),
     ("100 KB (((cat)))", "durch", "(" * (LONG // 2) + "cat" + ")" * (LONG // 2)),
+    (
+        "100 KB Streueintraege vor } < a.json",
+        "durch",
+        "{ " + "(" * (LONG // 2) + "; } < a.json",
+    ),
+    (
+        "100 KB } ohne { ueber Streueintraegen",
+        "durch",
+        "(" * (LONG // 4) + "; } < a.json" * (LONG // 16),
+    ),
     (
         "100 KB { { cat; } } in einer Anweisung",
         "durch",
