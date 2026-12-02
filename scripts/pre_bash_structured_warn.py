@@ -1010,17 +1010,22 @@ def _track_exec(stmt: str, pos: int, fds: set[str]) -> None:
 # `<&3`, `0<&3`, `<&3-`, `<&$fd`, `<&"${fd}"`.
 FD_READ = re.compile(r"<&\s*\"?\$?\{?(\w+)\}?")
 PIPE = re.compile(r"\|")
+# A pipeline stage or a command run in the background ends here: `|`, and a
+# single `&` that is not part of `&&`, `|&`, `&>`, `>&` or `<&`. The word
+# after either is at a command position (`true & { grep -o x; } < a.json`).
+COMMAND_BREAK = re.compile(r"\||(?<![<>&|])&(?![>&])")
 
 
 def _stdin_sources(stmt: str, fds: set[str]) -> tuple[list[int], list[int]]:
-    """Offsets of the statement's `|` and of its structured stdin redirections.
+    """Offsets of the statement's command breaks (`|`, a background `&`) and of
+    its structured stdin redirections.
 
     A structured redirection is a structured file on stdin (`< a.json`) or a
     descriptor that `exec` opened on one (`<&3`). Collected once per
     statement, so each closer looks them up instead of rescanning the rest of
     the statement.
     """
-    pipes = [m.start() for m in PIPE.finditer(stmt)]
+    pipes = [m.start() for m in COMMAND_BREAK.finditer(stmt)]
     sources = sorted(
         [
             m.start()
@@ -1178,9 +1183,10 @@ def _inherited_input(
         if "0" in fds or any(m.group(1) in fds for m in FD_READ.finditer(stmt)):
             direct[i] = True
         stdin = _stdin_sources(stmt, fds)
-        # Each pipeline stage starts at a command position, where a group can
-        # open (`true | { grep -o x; } < a.json`); `|` inside quotes is no stage.
-        cuts = _unquoted_cuts(stmt, PIPE) or []
+        # Each pipeline stage and each command after a background `&` starts at
+        # a command position, where a group can open (`true | { grep -o x; } <
+        # a.json`, `true & { … } < a.json`); a break inside quotes is none.
+        cuts = _unquoted_cuts(stmt, COMMAND_BREAK) or []
         starts = [0] + [end for _, end in cuts]
         ends = [start for start, _ in cuts] + [len(stmt)]
         depth = 0
