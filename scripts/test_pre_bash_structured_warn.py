@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: Netresearch DTT GmbH
+# SPDX-FileCopyrightText: Lufox Digital GmbH
 """Cases for scripts/pre_bash_structured_warn.py — run it, read its verdict.
 
 Most cases are command shapes that actually occurred in a session; the
