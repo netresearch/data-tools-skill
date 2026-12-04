@@ -8,7 +8,7 @@ compatibility: "Requires uv (runs the plugin's hook on Python 3.11 or later), jq
 metadata:
   author: Lufox Digital GmbH
   version: "1.9.14"
-  repository: https://github.com/netresearch/data-tools-skill
+  repository: https://github.com/lufox-digital/data-tools-skill
 allowed-tools: Bash(jq:*) Bash(yq:*) Bash(dasel:*) Bash(mlr:*) Read Write
 ---
 
@@ -24,7 +24,7 @@ allowed-tools: Bash(jq:*) Bash(yq:*) Bash(dasel:*) Bash(mlr:*) Read Write
 
 For the general legacy-tool → modern-tool comparison (`grep`→`rg`,
 `find`→`fd`, `cat`→`bat`, ...), see
-[the cli-tools skill's table](https://github.com/netresearch/coding_agent_cli_toolset/blob/main/skills/cli-tools/SKILL.md#preferred-modern-tools).
+[the cli-tools skill's table](https://github.com/lufox-digital/coding_agent_cli_toolset/blob/main/skills/cli-tools/SKILL.md#preferred-modern-tools).
 
 **Convert:** `dasel -w FORMAT` or `yq -o FORMAT`.
 
