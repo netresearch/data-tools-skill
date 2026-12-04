@@ -1367,7 +1367,7 @@ HOOK_TIMEOUT = 3  # seconds, hooks/hooks.json
 # (name, expected verdict, command): long backslash runs inside and after a
 # quoted option value. The hook must answer within its timeout, and the answer
 # must still be the right one.
-TIMED_CASES = [
+TIMED_CASES: list[tuple[str, str, str]] = [
     (
         "Extraktion, dann offener --body mit 5000 Backslashes",
         "DENY",
